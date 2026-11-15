@@ -2762,7 +2762,7 @@ async function screenNames() { if (scrNames && Date.now() - scrNames.at < 6 * 36
 // NSE's list of past public issues gives the issue price (best effort; without it the listing-day open is the IPO price)
 function refreshIpoIssues() {
   (async () => { const cur = await ipoIssues(); if (Date.now() - (cur.tried || 0) < 24 * 3600e3) return; cur.tried = Date.now();
-    try { const issues = parsePastIssues(await fetchNseJson("/api/public-past-issues", { referer: "https://www.nseindia.com/market-data/all-upcoming-issues-ipo", soft: true })); if (Object.keys(issues).length) { ipoMem = { at: Date.now(), tried: cur.tried, issues: { ...cur.issues, ...issues } }; scrRowsMemo = null; } }
+    try { const issues = parsePastIssues(await fetchNseJson("/api/public-past-issues", { referer: "https://www.nseindia.com/market-data/all-upcoming-issues-ipo", soft: true })); if (Object.keys(issues).length) { ipoMem = { ...cur, at: Date.now(), tried: cur.tried, issues: { ...cur.issues, ...issues } }; scrRowsMemo = null; } }
     catch { /* optional */ }
     await writeJson(ipoFile, ipoMem); })().catch(() => {});
 }
@@ -2846,7 +2846,7 @@ async function screenRows() {
     const [st, ath, ipo, names] = await Promise.all([screensState(), athStore(), ipoIssues(), screenNames()]), today = istDay(), rows = [];
     for (const sym of new Set([...st.universe, ...Object.keys(st.listings)])) {
       const bars = splitAdjust(await eodBars(sym)); if (bars.length < 2) continue;
-      const l = st.listings[sym], row = screenRow(sym, barStats(l ? bars.filter(b => b.t >= dayToT(l.day) - 86400) : bars), { name: names.get(sym) || ipo.issues?.[sym]?.name || sym, ath: ath[sym]?.ath ? ath[sym] : null, listing: l || null, issue: l ? ipo.issues?.[sym] : null, today });
+      const l = st.listings[sym], row = screenRow(sym, barStats(l ? bars.filter(b => b.t >= dayToT(l.day) - 86400) : bars), { name: names.get(sym) || ipo.issues?.[sym]?.name || sym, ath: ath[sym]?.ath ? ath[sym] : null, listing: l || null, issue: l ? (ipo.manual?.[sym] > 0 ? { price: ipo.manual[sym], manual: true } : ipo.issues?.[sym]) : null, today });
       if (row && Date.parse(today) - Date.parse(row.day) < 12 * 864e5) rows.push(row); // stocks that stopped trading drop out
     }
     scrRowsMemo = { gen, rows }; return rows;
@@ -2872,15 +2872,24 @@ async function screensView(q) {
   const needAth = st.universe.filter(x => !st.listings[x]), haveAth = needAth.filter(x => ath[x]?.ath).length;
   return { ready: all.length > 0, built: st.built || null, asOf: all.reduce((a, r) => (r.day > a ? r.day : a), ""), stocks: all.length, listings: Object.keys(st.listings).length, historyDays: all.length ? Math.max(...all.map(r => r.days)) : 0,
     build: { running: scrJob.running, done: scrJob.done, total: scrJob.total, error: scrJob.error }, ath: { running: athJob.running, done: athJob.done, total: athJob.total, error: athJob.error, have: haveAth, need: needAth.length },
-    ipoPrices: Object.keys(ipo.issues || {}).length, filter: f, total: rows.length, rows: rows.slice(0, 300),
+    ipoPrices: Object.keys(ipo.issues || {}).length + Object.keys(ipo.manual || {}).length, filter: f, total: rows.length, rows: rows.slice(0, 300),
     presets: Object.fromEntries(Object.entries(SCREEN_PRESETS).map(([k, p]) => [k, { label: p.label, icon: p.icon, hint: p.hint, count: applyScreen(all.map(r => ({ ...r })), sanitizeScreen({ preset: k }), { members }).length }])),
     indexes: Object.fromEntries(Object.entries(SCREEN_INDEXES).map(([k, v]) => [k, v[0]])), indexLoading, indexError, indexStocks: f.index && members?.size ? members.size : null,
     sorts: Object.fromEntries(Object.entries(SCREEN_SORTS).map(([k, v]) => [k, v[0]])), options: SCREEN_OPTIONS };
 }
-async function screenCharts(symbols) {
+async function screenCharts(symbols, full = false) {
   const st = await screensState(), out = {};
-  for (const sym of symbols.slice(0, 24)) { if (!/^[A-Z0-9&-]{1,20}$/.test(sym)) continue; const l = st.listings[sym], bars = splitAdjust(await eodBars(sym)); if (bars.length >= 2) out[sym] = miniChart(l ? bars.filter(b => b.t >= dayToT(l.day) - 86400) : bars); }
+  for (const sym of symbols.slice(0, full ? 1 : 24)) { if (!/^[A-Z0-9&-]{1,20}$/.test(sym)) continue; const l = st.listings[sym], bars = splitAdjust(await eodBars(sym)); if (bars.length >= 2) out[sym] = miniChart(l ? bars.filter(b => b.t >= dayToT(l.day) - 86400) : bars, full ? 400 : 126); }
   return out;
+}
+// The IPO (issue) price of a new listing, typed in by a user when NSE's list has none (shared: it is public information). Blank clears it.
+async function setIpoPrice(body) {
+  const st = await screensState(), sym = String(body.symbol || "").trim().toUpperCase(), raw = String(body.price ?? "").replace(/[,₹\s]/g, "");
+  if (!st.listings[sym]) throw new Error("An IPO price can be set only for a stock listed during the saved history.");
+  const price = raw === "" ? null : Number(raw); if (price !== null && !(price > 0 && price < 1e6)) throw new Error("Enter the IPO issue price in rupees (for example 124), or leave it blank to clear it.");
+  const cur = await ipoIssues(); cur.manual ||= {}; if (price === null) delete cur.manual[sym]; else cur.manual[sym] = Math.round(price * 100) / 100;
+  await writeJson(ipoFile, cur); scrRowsMemo = null;
+  return (await screenRows()).find(r => r.symbol === sym) || null;
 }
 
 // ---- Swing ideas: a daily scan of daily charts (shared cache: prices are public), ranked per account ----
@@ -4453,7 +4462,8 @@ async function appHandler(req, res, url) {
       } catch (e) { return reply(res, 400, { message: e.message }); }
     }
     if (url.pathname === "/api/screens" && req.method === "GET") return reply(res, 200, await screensView(Object.fromEntries(url.searchParams)));
-    if (url.pathname === "/api/screens/charts" && req.method === "GET") return reply(res, 200, { charts: await screenCharts(String(url.searchParams.get("symbols") || "").toUpperCase().split(",").filter(Boolean)) });
+    if (url.pathname === "/api/screens/charts" && req.method === "GET") return reply(res, 200, { charts: await screenCharts(String(url.searchParams.get("symbols") || "").toUpperCase().split(",").filter(Boolean), url.searchParams.get("full") === "1") });
+    if (url.pathname === "/api/screens/ipo-price" && req.method === "POST") { try { return reply(res, 200, { row: await setIpoPrice(await readBody(req)) }); } catch (e) { return reply(res, 400, { message: e.message }); } }
     if (url.pathname === "/api/screens/build" && req.method === "POST") { runScreenBuild().catch(() => {}); await new Promise(r => setTimeout(r, 50)); return reply(res, 200, { build: { running: scrJob.running, done: scrJob.done, total: scrJob.total, error: scrJob.error } }); }
     if (url.pathname === "/api/desk" || url.pathname.startsWith("/api/desk/")) {
       const op = url.pathname.slice("/api/desk".length).replace(/^\//, "");

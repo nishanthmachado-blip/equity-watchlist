@@ -138,6 +138,18 @@ test("server: build the history from daily files, then the three screens, charts
     // charts for the grid
     const ch = (await call("/api/screens/charts?symbols=riser,BONUSCO,NEWIPO,NOPE,../x", { cookie: me })).json.charts;
     assert.deepEqual(Object.keys(ch).sort(), ["BONUSCO", "NEWIPO", "RISER"]); assert.equal(ch.RISER.c.length, 126); assert.ok(ch.RISER.s200.at(-1) > 0); assert.ok(Math.max(...ch.BONUSCO.h) < 520, "adjusted candles"); assert.equal(ch.NEWIPO.c.length, N - ipoAt);
+    // v5.77.3: the whole saved history for the full-screen chart; an IPO price typed in by hand
+    const big = (await call("/api/screens/charts?full=1&symbols=RISER,NEARHI", { cookie: me })).json.charts;
+    assert.deepEqual(Object.keys(big), ["RISER"], "one stock at a time"); assert.equal(big.RISER.c.length, N - 1); assert.ok(big.RISER.s220.at(-1) > 0);
+    const flop = (await call("/api/screens?ipoMonths=18&sort=ipoNew", { cookie: me })).json.rows.find(r => r.symbol === "FLOPIPO");
+    assert.deepEqual([flop.ipo.base, flop.ipo.baseKind, flop.ipo.known, flop.ipo.issuePrice], [300, "listing-day open", false, null]);
+    const set = await call("/api/screens/ipo-price", { cookie: me, body: { symbol: "flopipo", price: "₹ 1,95.50" } }); assert.equal(set.status, 200, JSON.stringify(set.json));
+    assert.deepEqual([set.json.row.ipo.base, set.json.row.ipo.baseKind, set.json.row.ipo.known, set.json.row.ipo.open], [195.5, "issue price you entered", true, 300]); assert.ok(set.json.row.ipo.sincePct > 0, "above the entered issue price");
+    assert.deepEqual((await call("/api/screens?preset=ipo&above=", { cookie: me })).json.rows.map(r => r.symbol).sort(), ["FLOPIPO", "NEWIPO"]);
+    assert.equal((await call("/api/screens/ipo-price", { cookie: me, body: { symbol: "RISER", price: "100" } })).status, 400, "not a new listing");
+    assert.equal((await call("/api/screens/ipo-price", { cookie: me, body: { symbol: "FLOPIPO", price: "-4" } })).status, 400);
+    assert.equal((await call("/api/screens/ipo-price", { cookie: me, body: { symbol: "FLOPIPO", price: "" } })).json.row.ipo.baseKind, "listing-day open", "blank clears it");
+    assert.equal((await call("/api/screens?preset=ipo", { cookie: me })).json.rows[0].ipo.baseKind, "issue price", "NSE's price for the other stock is untouched");
     // a second build call has nothing left to fetch
     const before = hits.files; await call("/api/screens/build", { cookie: me, body: {} }); await new Promise(r => setTimeout(r, 400)); assert.ok(hits.files - before <= 1, `no re-read of old days (${hits.files - before})`);
   } finally { child.kill("SIGTERM"); await new Promise(r => child.once("exit", r)); fake.close(); await fs.rm(dataDir, { recursive: true, force: true }); }

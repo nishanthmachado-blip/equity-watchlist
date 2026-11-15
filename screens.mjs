@@ -61,7 +61,7 @@ export function screenRow(symbol, st, { name = null, ath = null, listing = null,
   for (const k of MAS) { row[`sma${k}`] = st[`sma${k}`]; row.above[k] = fin(st[`sma${k}`]) ? st.price > st[`sma${k}`] : null; }
   if (listing) {
     const base = issue?.price > 0 ? issue.price : listing.open, t = today || st.day;
-    row.ipo = { day: listing.day, open: listing.open, high: listing.high ?? null, issuePrice: issue?.price > 0 ? issue.price : null, base: r2(base), baseKind: issue?.price > 0 ? "issue price" : "listing-day open",
+    row.ipo = { day: listing.day, open: listing.open, high: listing.high ?? null, issuePrice: issue?.price > 0 ? issue.price : null, base: r2(base), baseKind: issue?.price > 0 ? (issue.manual ? "issue price you entered" : "issue price") : "listing-day open", known: issue?.price > 0,
       sincePct: base > 0 ? r1((st.price / base - 1) * 100) : null, vsListHigh: listing.high > 0 ? r1((st.price / listing.high - 1) * 100) : null, months: r1((Date.parse(t) - Date.parse(listing.day)) / 864e5 / 30.44) };
   }
   return row;

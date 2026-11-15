@@ -8,6 +8,10 @@
   const PER = { table: 50, charts: 12 };
   let d = null, q = { preset: "near" }, view = "charts", page = 0, charts = {}, timer = null, seq = 0, fOpen = true, fSig = "";
   try { fOpen = localStorage.getItem("scrFilters") !== "0"; } catch { /* private window */ }
+  // Which DMA lines the charts draw: 10 DMA on IPO screens, 220 DMA on the others, until you switch lines on or off (remembered)
+  const MAS = [10, 20, 50, 200, 220]; let lines = { ipo: [10], high: [220] }, full = null, fullCharts = {};
+  try { const l = JSON.parse(localStorage.getItem("scrLines") || "null"); for (const k of ["ipo", "high"]) if (Array.isArray(l?.[k])) lines[k] = l[k].filter(v => MAS.includes(v)); } catch { /* private window */ }
+  const mode = () => { const f = d.filter; return f.preset === "ipo" || fin(f.ipoMonths) || f.aboveIpo ? "ipo" : "high"; };
   try { view = localStorage.getItem("scrView") === "table" ? "table" : "charts"; } catch { /* private window */ }
   const get = async url => { const r = await fetch(url, { credentials: "same-origin" }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.message || `Request failed (${r.status})`); return j; };
 
@@ -21,43 +25,74 @@
   const setQ = patch => { const f = d.filter, cur = { index: f.index, high: f.high, below: f.below, minAvgVol: f.minAvgVol, minAvgValCr: f.minAvgValCr, minRelVol: f.minRelVol, newHighDays: f.newHighDays, ipoMonths: f.ipoMonths, aboveIpo: f.aboveIpo ? "1" : "0", above: f.above.join(","), sort: f.sort, ...patch };
     q = Object.fromEntries(Object.entries(cur).filter(([, v]) => v !== null && v !== undefined && v !== "")); for (const k of Object.keys(q)) if (q[k] === "any") delete q[k]; page = 0; load(); };
 
-  // ---- one small chart: candles, day moving averages (DMA), volume ----
-  // Which averages a chart draws: the 10-DMA on IPO screens, the 220-DMA on the "high" screens, plus any ticked in the filters.
-  const maSet = () => { const f = d.filter, ipo = f.preset === "ipo" || fin(f.ipoMonths) || f.aboveIpo; return [...new Set([...(ipo ? [10, 20, 50] : [20, 50, 220]), ...f.above])].sort((a, b) => a - b).slice(0, 5); };
-  function chartSvg(c, mas) {
-    const n = c.c.length, W = 420, H = 210, R = 46, T = 6, VH = 30, PH = H - VH - 22, x = i => (i + 0.5) * (W - R) / n, cw = Math.max(1, (W - R) / n * 0.62);
+  // ---- one chart: candles, day moving averages (DMA), volume, the IPO price ----
+  const maSet = () => [...lines[mode()]].sort((a, b) => a - b);
+  const linesHtml = () => `<span class="sc-lines" role="group" aria-label="DMA lines on the charts"><span class="hint">Lines</span>${MAS.map(k => `<button type="button" class="m${k}${lines[mode()].includes(k) ? " on" : ""}" data-scl="${k}" aria-pressed="${lines[mode()].includes(k)}" title="${lines[mode()].includes(k) ? "Hide" : "Show"} the ${k}-day moving average">${k} DMA</button>`).join("")}</span>`;
+  // big: the full-screen chart (larger drawing, more history); ipo: { base, baseKind } draws a dashed line at the IPO price
+  function chartSvg(c, mas, { big = false, ipo = null } = {}) {
+    const tall = big && window.innerWidth < 700, n = c.c.length, W = tall ? 440 : big ? 1200 : 420, H = tall ? 640 : big ? 560 : 210, R = tall ? 50 : big ? 64 : 46, T = big ? 14 : 6, VH = big ? 70 : 30, AX = big ? 20 : 16, PH = H - VH - AX - 6, x = i => (i + 0.5) * (W - R) / n, cw = Math.max(1, (W - R) / n * 0.62);
     const all = [...c.h, ...c.l, ...mas.flatMap(k => c[`s${k}`] || [])].filter(v => fin(v) && v > 0); let lo = Math.min(...c.l), hi = Math.max(...c.h);
     for (const v of all) if (v >= lo * 0.85 && v <= hi * 1.15) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    const base = ipo?.base > 0 ? ipo.base : null; if (base && base >= lo * 0.8 && base <= hi * 1.1) { lo = Math.min(lo, base); hi = Math.max(hi, base); } // keep the IPO price in view when it is close
     const pad = (hi - lo) * 0.04 || 1; lo -= pad; hi += pad;
-    const y = v => T + (hi - v) / (hi - lo) * PH, vmax = Math.max(...c.v, 1), f = v => v.toFixed(1);
+    const y = v => T + (hi - v) / (hi - lo) * PH, vmax = Math.max(...c.v, 1), f = v => v.toFixed(1), num = v => (v >= 1000 ? Math.round(v).toLocaleString("en-IN") : v.toFixed(v >= 100 ? (big ? 1 : 0) : big ? 2 : 1)), ticks = big ? 6 : 3;
     let s = "";
-    for (let k = 0; k <= 3; k++) { const v = lo + (hi - lo) * k / 3, yy = y(v); s += `<line x1="0" x2="${W - R}" y1="${f(yy)}" y2="${f(yy)}" class="g"/><text x="${W - R + 4}" y="${f(yy + 3)}" class="ax">${v >= 1000 ? Math.round(v).toLocaleString("en-IN") : v.toFixed(v >= 100 ? 0 : 1)}</text>`; }
+    for (let k = 0; k <= ticks; k++) { const v = lo + (hi - lo) * k / ticks, yy = y(v); s += `<line x1="0" x2="${W - R}" y1="${f(yy)}" y2="${f(yy)}" class="g"/><text x="${W - R + 4}" y="${f(yy + 3)}" class="ax">${num(v)}</text>`; }
     let lastM = "";
-    for (let i = 0; i < n; i++) { const m = c.d[i].slice(0, 7); if (m !== lastM) { if (lastM && x(i) < W - R - 22) s += `<text x="${f(x(i))}" y="${H - 2}" class="ax">${new Date(`${c.d[i]}T00:00:00Z`).toLocaleDateString("en-IN", { month: "short", timeZone: "UTC" })}</text>`; lastM = m; } }
+    for (let i = 0; i < n; i++) { const m = c.d[i].slice(0, 7); if (m !== lastM) { if (lastM && x(i) < W - R - 22) s += `<text x="${f(x(i))}" y="${H - 2}" class="ax">${new Date(`${c.d[i]}T00:00:00Z`).toLocaleDateString("en-IN", { month: "short", ...(big && c.d[i].slice(5, 7) === "01" ? { year: "2-digit" } : {}), timeZone: "UTC" })}</text>`; lastM = m; } }
     for (let i = 0; i < n; i++) { const up = c.c[i] >= c.o[i], k = up ? "u" : "dn", xx = x(i), top = y(Math.max(c.o[i], c.c[i])), bot = y(Math.min(c.o[i], c.c[i]));
       s += `<line x1="${f(xx)}" x2="${f(xx)}" y1="${f(y(c.h[i]))}" y2="${f(y(c.l[i]))}" class="${k}"/><rect x="${f(xx - cw / 2)}" y="${f(top)}" width="${f(cw)}" height="${f(Math.max(0.8, bot - top))}" class="${k}"/>`;
-      const vh = c.v[i] / vmax * VH; s += `<rect x="${f(xx - cw / 2)}" y="${f(H - 16 - vh)}" width="${f(cw)}" height="${f(vh)}" class="v ${k}"/>`; }
+      const vh = c.v[i] / vmax * VH; s += `<rect x="${f(xx - cw / 2)}" y="${f(H - AX - vh)}" width="${f(cw)}" height="${f(vh)}" class="v ${k}"/>`; }
     const line = (arr, k) => { let p = "", on = false; arr.forEach((v, i) => { if (fin(v) && v >= lo && v <= hi) { p += `${on ? "L" : "M"}${f(x(i))} ${f(y(v))}`; on = true; } else on = false; }); return p ? `<path d="${p}" class="ma ${k}"/>` : ""; };
     s += [...mas].reverse().map(k => line(c[`s${k}`] || [], `m${k}`)).join("");
-    const last = c.c[n - 1]; s += `<rect x="${W - R}" y="${f(y(last) - 7)}" width="${R}" height="14" class="tag"/><text x="${W - R + 3}" y="${f(y(last) + 4)}" class="tagt">${last >= 1000 ? Math.round(last).toLocaleString("en-IN") : last.toFixed(last >= 100 ? 1 : 2)}</text>`;
-    return `<svg viewBox="0 0 ${W} ${H}" class="sc-svg" role="img" aria-label="Daily price chart">${s}</svg>`;
+    if (base && base >= lo && base <= hi) s += `<line x1="0" x2="${W - R}" y1="${f(y(base))}" y2="${f(y(base))}" class="ipo"/><text x="4" y="${f(y(base) - 3)}" class="ipot">IPO price ${inr(base)}</text>`;
+    else if (base) s += `<text x="4" y="${f(base < lo ? T + PH - 3 : T + 9)}" class="ipot">IPO price ${inr(base)} ${base < lo ? "↓ below this chart" : "↑ above this chart"}</text>`;
+    const last = c.c[n - 1], th = big ? 18 : 14; s += `<rect x="${W - R}" y="${f(y(last) - th / 2)}" width="${R}" height="${th}" class="tag"/><text x="${W - R + 3}" y="${f(y(last) + (big ? 5 : 4))}" class="tagt">${last >= 1000 ? Math.round(last).toLocaleString("en-IN") : last.toFixed(last >= 100 ? 1 : 2)}</text>`;
+    return `<svg viewBox="0 0 ${W} ${H}" class="sc-svg${big ? " big" : ""}${tall ? " tall" : ""}" role="img" aria-label="Daily price chart"${big ? ' preserveAspectRatio="none"' : ""}>${s}</svg>`;
   }
   const highTxt = r => { const f = d.filter, v = r.belowHigh; return `${v <= 0.01 ? "at the high" : `${v.toFixed(1)}% below`}${f.high === "52w" ? " 52-week high" : r.athFull ? "" : " *"}`; };
-  const ipoTxt = r => (r.ipo ? `Listed ${day(r.ipo.day)} · ${pc(r.ipo.sincePct)} on ${r.ipo.baseKind === "issue price" ? "the issue price" : "listing-day open"} ${inr(r.ipo.base)}` : "");
+  const ipoHtml = r => (r.ipo ? `<b>IPO price ${inr(r.ipo.base)}</b> <span class="${cls(r.ipo.sincePct)}">${pc(r.ipo.sincePct)}</span> <small>${esc(r.ipo.baseKind)} · listed ${day(r.ipo.day)}${r.ipo.known ? ` · opened at ${inr(r.ipo.open)}` : ""}</small>` : "");
+  const maLegend = (r, mas) => mas.map(k => `<span class="m${k}">${k} DMA · ${fin(r[`sma${k}`]) ? inr(r[`sma${k}`]) : "not enough days"}</span>`).join("");
   const chartBtn = r => `<button type="button" class="ch-mini" data-chart="${esc(r.symbol)}" data-chart-name="${esc(r.name)}" title="Open the full chart" aria-label="Open the full chart of ${esc(r.symbol)}">📈</button>`;
   function cardHtml(r) {
     const c = charts[r.symbol], mas = maSet();
     return `<article class="sc-card"><div class="sc-head"><div><b>${esc(r.symbol)}</b> ${chartBtn(r)}<small>${esc(r.name)}</small></div><div class="sc-px"><b>${inr(r.price)}</b> <span class="${cls(r.chgPct)}">${pc(r.chgPct, 2)}</span><small>${esc(highTxt(r))} · ${fin(r.relVol) ? `${r.relVol}× vol` : `avg ${vol(r.avgVol)}`}</small></div></div>
-      ${c ? `<div class="sc-ma">${mas.map(k => `<span class="m${k}">${k} DMA · ${fin(r[`sma${k}`]) ? inr(r[`sma${k}`]) : "not enough days"}</span>`).join("")}</div>${chartSvg(c, mas)}` : `<div class="sc-wait">${c === false ? "No price history saved for this stock yet" : "Loading chart…"}</div>`}
-      ${r.ipo ? `<div class="sc-foot">${esc(ipoTxt(r))}</div>` : ""}</article>`;
+      ${c ? `<div class="sc-ma">${maLegend(r, mas)}</div><button type="button" class="sc-zoom" data-scx="${esc(r.symbol)}" title="Expand this chart to the full screen" aria-label="Expand the chart of ${esc(r.symbol)} to the full screen">${chartSvg(c, mas, { ipo: r.ipo })}<span class="sc-zoom-i" aria-hidden="true">⛶ Expand</span></button>` : `<div class="sc-wait">${c === false ? "No price history saved for this stock yet" : "Loading chart…"}</div>`}
+      ${r.ipo ? `<div class="sc-foot">${ipoHtml(r)}</div>` : ""}</article>`;
+  }
+  // ---- one chart on the whole screen: all the saved history, ← → through the list, Esc to close ----
+  function fullHtml() {
+    const i = d.rows.findIndex(r => r.symbol === full), r = d.rows[i]; if (!r) return "";
+    const c = fullCharts[r.symbol], mas = maSet();
+    return `<div class="sc-full" role="dialog" aria-modal="true" aria-label="Chart of ${esc(r.symbol)}"><div class="sc-full-top"><div class="sc-full-name"><b>${esc(r.symbol)}</b> <span>${esc(r.name)}</span></div>
+        <div class="sc-full-px"><b>${inr(r.price)}</b> <span class="${cls(r.chgPct)}">${pc(r.chgPct, 2)}</span> <small>${esc(highTxt(r))} · ${fin(r.relVol) ? `${r.relVol}× average volume` : ""}</small></div>
+        <div class="sc-full-btns"><button type="button" class="ghost" data-scn="-1"${i > 0 ? "" : " disabled"} aria-label="Previous stock">←</button><span class="hint">${i + 1} / ${d.rows.length}</span><button type="button" class="ghost" data-scn="1"${i < d.rows.length - 1 ? "" : " disabled"} aria-label="Next stock">→</button>
+          <button type="button" class="ghost" data-chart="${esc(r.symbol)}" data-chart-name="${esc(r.name)}" title="Open in the app's chart tool (drawing, other time frames)">📈 Chart tool</button><button type="button" class="primary" data-scclose aria-label="Close the full-screen chart">✕ Close</button></div></div>
+      <div class="sc-full-bar">${linesHtml()}<span class="sc-ma">${maLegend(r, mas)}</span>${r.ipo ? `<span class="sc-full-ipo">${ipoHtml(r)} <button type="button" class="ghost dk-mini" data-scipo="${esc(r.symbol)}">✎ ${r.ipo.known ? "Change" : "Enter the issue price"}</button></span>` : ""}</div>
+      <div class="sc-full-chart">${c ? chartSvg(c, mas, { big: true, ipo: r.ipo }) : `<div class="sc-wait">${c === false ? "No price history saved for this stock yet" : "Loading chart…"}</div>`}</div></div>`;
+  }
+  function renderFull() {
+    let box = $("#scFull"); if (!full) { box?.remove(); document.documentElement.classList.remove("sc-noscroll"); return; }
+    if (!box) { box = document.createElement("div"); box.id = "scFull"; $("#scView").appendChild(box); document.documentElement.classList.add("sc-noscroll"); }
+    box.innerHTML = fullHtml(); if (!box.innerHTML) { full = null; return renderFull(); }
+    if (fullCharts[full] === undefined) { const sym = full; fullCharts[sym] = null; get(`/api/screens/charts?full=1&symbols=${encodeURIComponent(sym)}`).then(j => { fullCharts[sym] = j.charts[sym] || false; }).catch(() => { delete fullCharts[sym]; }).finally(() => { if (full === sym) renderFull(); }); }
+  }
+  const openFull = sym => { full = sym; renderFull(); $("#scFull [data-scclose]")?.focus(); };
+  const stepFull = n => { const i = d.rows.findIndex(r => r.symbol === full), r = d.rows[i + n]; if (r) { full = r.symbol; renderFull(); } };
+  async function ipoDialog(sym) {
+    const r = d.rows.find(x => x.symbol === sym); if (!r?.ipo) return;
+    const out = await window.ui.dialog({ title: `IPO price of ${sym}`, icon: "🆕", okText: "Save",
+      bodyHtml: `<label class="ui-field"><span>IPO issue price (₹ a share)</span><input class="ui-input" name="price" inputmode="decimal" value="${r.ipo.issuePrice ?? ""}" placeholder="e.g. 124"></label><p class="ui-hint">The price the shares were sold at in the IPO (the upper end of the price band). ${r.ipo.known ? "" : `NSE's list had no price for this stock, so the app is using the listing-day opening price, ${inr(r.ipo.open)}. `}Leave it blank to go back to ${r.ipo.known && r.ipo.baseKind !== "issue price you entered" ? "NSE's price" : "the automatic price"}. Saved for everyone using this app.</p>`,
+      collect: async box => { const res = await fetch("/api/screens/ipo-price", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ symbol: sym, price: box.querySelector("[name=price]").value.trim() }), credentials: "same-origin" }), j = await res.json().catch(() => ({})); if (!res.ok) throw new Error(j.message || "Could not save the price."); return j; } });
+    if (out) { await load(true); renderFull(); }
   }
   const maTicks = r => [10, 50, 220].map(k => `<span class="sc-tk ${r.above[k] === true ? "y" : r.above[k] === false ? "n" : "q"}" title="${r.above[k] === null ? `not enough history for the ${k} DMA` : `${r.above[k] ? "above" : "below"} the ${k} DMA (${inr(r[`sma${k}`])})`}">${k}</span>`).join("");
   function tableHtml(rows) {
     const ipo = rows.some(r => r.ipo);
-    return `<div class="dk-scroll"><table class="sb-t dk-t sc-t"><thead><tr><th>Stock</th><th class="num">Price</th><th class="num">Today</th><th class="num">From ${d.filter.high === "52w" ? "52-week" : "all-time"} high</th><th class="num">Avg volume</th><th class="num">Volume today</th><th class="num">1 month</th><th class="num">3 months</th><th>Above DMA</th>${ipo ? "<th>IPO</th>" : ""}</tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.symbol)}</b> ${chartBtn(r)}<br><small>${esc(r.name)}</small></td><td class="num">${inr(r.price)}</td><td class="num ${cls(r.chgPct)}">${pc(r.chgPct, 2)}</td>
+    return `<div class="dk-scroll"><table class="sb-t dk-t sc-t"><thead><tr><th>Stock</th><th class="num">Price</th><th class="num">Today</th><th class="num">From ${d.filter.high === "52w" ? "52-week" : "all-time"} high</th><th class="num">Avg volume</th><th class="num">Volume today</th><th class="num">1 month</th><th class="num">3 months</th><th>Above DMA</th>${ipo ? "<th>IPO price</th>" : ""}</tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.symbol)}</b> ${chartBtn(r)}<br><small>${esc(r.name)}</small></td><td class="num">${inr(r.price)}</td><td class="num ${cls(r.chgPct)}">${pc(r.chgPct, 2)}</td>
       <td class="num">${r.belowHigh <= 0.01 ? '<b class="pl-up">at the high</b>' : `−${r.belowHigh.toFixed(1)}%`}<br><small>${inr(d.filter.high === "52w" ? r.high52 : r.ath)}${d.filter.high !== "52w" && r.athDay ? ` · ${day(r.athDay)}` : ""}${d.filter.high !== "52w" && !r.athFull ? " *" : ""}</small></td>
       <td class="num">${vol(r.avgVol)}<br><small>₹${fin(r.avgValCr) ? r.avgValCr.toLocaleString("en-IN", { maximumFractionDigits: 1 }) : "—"} Cr a day</small></td><td class="num">${vol(r.vol)}<br><small class="${r.relVol >= 1.5 ? "pl-up" : ""}">${fin(r.relVol) ? `${r.relVol}× average` : ""}</small></td>
-      <td class="num ${cls(r.ret1m)}">${pc(r.ret1m)}</td><td class="num ${cls(r.ret3m)}">${pc(r.ret3m)}</td><td>${maTicks(r)}</td>${ipo ? `<td>${r.ipo ? `${day(r.ipo.day)}<br><small><span class="${cls(r.ipo.sincePct)}">${pc(r.ipo.sincePct)}</span> on ${inr(r.ipo.base)} (${esc(r.ipo.baseKind)})</small>` : ""}</td>` : ""}</tr>`).join("")}</tbody></table></div>`;
+      <td class="num ${cls(r.ret1m)}">${pc(r.ret1m)}</td><td class="num ${cls(r.ret3m)}">${pc(r.ret3m)}</td><td>${maTicks(r)}</td>${ipo ? `<td>${r.ipo ? `<b>${inr(r.ipo.base)}</b> <span class="${cls(r.ipo.sincePct)}">${pc(r.ipo.sincePct)}</span><br><small>${esc(r.ipo.baseKind)} · listed ${day(r.ipo.day)}</small>` : ""}</td>` : ""}</tr>`).join("")}</tbody></table></div>`;
   }
 
   function statusHtml() {
@@ -97,7 +132,7 @@
     const per = PER[view], pages = Math.max(1, Math.ceil(d.rows.length / per)); page = Math.min(page, pages - 1);
     const rows = d.rows.slice(page * per, page * per + per);
     const pager = `<div class="toolbar sc-bar"><b>${d.total} stock${d.total === 1 ? "" : "s"}</b>${d.filter.index ? `<span class="chip">${esc(d.indexes[d.filter.index])}</span>` : ""}${d.total > d.rows.length ? `<span class="hint">showing the first ${d.rows.length}</span>` : ""}
-      <span class="sc-seg"><button type="button" class="${view === "charts" ? "on" : ""}" data-scv="charts">Charts</button><button type="button" class="${view === "table" ? "on" : ""}" data-scv="table">Table</button></span>
+      <span class="sc-seg"><button type="button" class="${view === "charts" ? "on" : ""}" data-scv="charts">Charts</button><button type="button" class="${view === "table" ? "on" : ""}" data-scv="table">Table</button></span>${view === "charts" ? linesHtml() : ""}
       ${pages > 1 ? `<span class="sc-pager"><button type="button" class="ghost" data-scg="-1"${page ? "" : " disabled"} aria-label="Previous page">←</button><span>${page + 1} / ${pages}</span><button type="button" class="ghost" data-scg="1"${page < pages - 1 ? "" : " disabled"} aria-label="Next page">→</button></span>` : ""}</div>`;
     const empty = d.indexLoading ? `<p class="bk-act info">⏳ Fetching the list of ${esc(d.indexes[d.filter.index])} stocks from NSE…</p>` : d.indexError ? `<p class="bk-act warn">⚠ ${esc(d.indexError)}</p>` : d.ready ? `<p class="nw-empty-row">No stock passes these filters on ${day(d.asOf)}. Loosen one of them (for example the volume, or the distance from the high).</p>` : "";
     $("#scResults").innerHTML = show ? pager + (rows.length ? (view === "charts" ? `<div class="sc-grid">${rows.map(cardHtml).join("")}</div>` : tableHtml(rows)) : empty) + (pages > 1 && rows.length > 6 ? pager : "") : "";
@@ -112,12 +147,20 @@
   document.addEventListener("click", async e => {
     if (!e.target.closest("#scView")) return;
     const p = e.target.closest("[data-scp]"), v = e.target.closest("[data-scv]"), g = e.target.closest("[data-scg]");
+    const l = e.target.closest("[data-scl]"), x = e.target.closest("[data-scx]"), nx = e.target.closest("[data-scn]");
+    if (l) { const k = Number(l.dataset.scl), m = mode(), set = new Set(lines[m]); if (set.has(k)) set.delete(k); else set.add(k); lines[m] = [...set]; try { localStorage.setItem("scrLines", JSON.stringify(lines)); } catch { /* private window */ } renderKeep(); return renderFull(); }
+    if (x) return openFull(x.dataset.scx);
+    if (nx) return stepFull(Number(nx.dataset.scn));
+    if (e.target.closest("[data-scclose]")) { full = null; return renderFull(); }
+    if (e.target.closest("[data-scipo]")) return ipoDialog(e.target.closest("[data-scipo]").dataset.scipo);
     if (p) { q = { preset: p.dataset.scp, ...(d?.filter.index ? { index: d.filter.index } : {}) }; page = 0; return load(); } // the index stays when you switch screens
     if (v) { view = v.dataset.scv; try { localStorage.setItem("scrView", view); } catch { /* private window */ } page = 0; return renderKeep(); }
     if (g) { page += Number(g.dataset.scg); render(); return $("#scBody .sc-bar")?.scrollIntoView({ block: "start" }); }
     if (e.target.closest("#scReload")) { charts = {}; return load(); }
     if (e.target.closest("#scBuild")) { try { await fetch("/api/screens/build", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", credentials: "same-origin" }); } catch { /* shown on reload */ } return load(); }
   });
+  document.addEventListener("keydown", e => { if (!full || document.querySelector(".ui-dlg")) return; if (e.key === "Escape") { full = null; renderFull(); } else if (e.key === "ArrowRight") stepFull(1); else if (e.key === "ArrowLeft") stepFull(-1); });
+  window.addEventListener("resize", () => { if (full) renderFull(); });
   document.addEventListener("toggle", e => { if (e.target.classList?.contains("sc-filters")) { fOpen = e.target.open; try { localStorage.setItem("scrFilters", fOpen ? "1" : "0"); } catch { /* private window */ } } }, true);
   document.addEventListener("change", e => {
     if (!e.target.closest("#scView") || !d) return;
