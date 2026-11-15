@@ -46,7 +46,7 @@ import { peopleOf, settleUp, sanitizeSettlement, DEFAULT_MODES, CATEGORIES as EX
 import { parseMfapi, seriesStats, barsToSeries, reviewFunds, fundIdeas, diffFundAlerts, portfolioChurn } from "./mfreview.mjs";
 import { sanitizeThemePlan, parseThemePaste, themePlanView, diffThemeAlerts, themeDefaults, THEME_ICONS } from "./themeplan.mjs";
 import { backtestBars, summarize, perStock, sanitizeBacktest, BACKTEST_SETUPS, BACKTEST_EXITS, backtestAll, compareSetups, indexUpDays, entryTags } from "./backtest.mjs";
-import { barStats, screenRow, sanitizeScreen, applyScreen, miniChart, liquidUniverse, newListings, parsePastIssues, athFromBars, splitAdjust, adjFactor, PRESETS as SCREEN_PRESETS, SORTS as SCREEN_SORTS, OPTIONS as SCREEN_OPTIONS } from "./screens.mjs";
+import { barStats, screenRow, sanitizeScreen, applyScreen, miniChart, liquidUniverse, newListings, parsePastIssues, athFromBars, splitAdjust, adjFactor, PRESETS as SCREEN_PRESETS, SORTS as SCREEN_SORTS, OPTIONS as SCREEN_OPTIONS, INDEXES as SCREEN_INDEXES } from "./screens.mjs";
 import { marketRegime, openRisk, checkTrade, edgeReport, sanitizeDesk, DESK_DEFAULTS } from "./tradedesk.mjs";
 import { sanitizeTrail, applyTrail, trailChanges, TRAIL_RULES } from "./trailstop.mjs";
 import { PROFILES, STYLES, buildModel, assetMix } from "./model.mjs";
@@ -2860,12 +2860,21 @@ async function screensView(q) {
     if (!st.built && !scrJob.running && Date.now() - scrJob.at > 10 * 60e3) runScreenBuild().catch(() => {});
     else if (st.built && !athJob.running && Date.now() - athJob.at > 30 * 60e3) { runAthSeed().catch(() => {}); refreshIpoIssues(); }
   }
-  const all = await screenRows(), rows = applyScreen(all.map(r => ({ ...r })), f), ath = await athStore(), ipo = await ipoIssues();
+  // an index filter: its list of stocks comes from the Smart indices cache (fetched in the background the first time)
+  let members = null, indexLoading = false, indexError = null;
+  if (f.index) {
+    const nm = SCREEN_INDEXES[f.index][1], key = normIndex(nm), c = (await idxStore()).lists[key];
+    if (c?.rows?.length) members = new Set(c.rows.map(r => r.symbol));
+    if (!c?.rows?.length || Date.now() - (c.at || 0) > 7 * 864e5) indexData(nm).catch(() => {}); // lists change twice a year: a weekly refresh is plenty
+    if (!members) { members = new Set(); const job = idxJobs.get(key); if (job?.error && !job.p) indexError = `The list of ${SCREEN_INDEXES[f.index][0]} stocks could not be fetched from NSE (${String(job.error).slice(0, 120)}). It is tried again in a few minutes; Smart indices can also import the list from a file.`; else indexLoading = true; }
+  }
+  const all = await screenRows(), rows = applyScreen(all.map(r => ({ ...r })), f, { members }), ath = await athStore(), ipo = await ipoIssues();
   const needAth = st.universe.filter(x => !st.listings[x]), haveAth = needAth.filter(x => ath[x]?.ath).length;
   return { ready: all.length > 0, built: st.built || null, asOf: all.reduce((a, r) => (r.day > a ? r.day : a), ""), stocks: all.length, listings: Object.keys(st.listings).length, historyDays: all.length ? Math.max(...all.map(r => r.days)) : 0,
     build: { running: scrJob.running, done: scrJob.done, total: scrJob.total, error: scrJob.error }, ath: { running: athJob.running, done: athJob.done, total: athJob.total, error: athJob.error, have: haveAth, need: needAth.length },
     ipoPrices: Object.keys(ipo.issues || {}).length, filter: f, total: rows.length, rows: rows.slice(0, 300),
-    presets: Object.fromEntries(Object.entries(SCREEN_PRESETS).map(([k, p]) => [k, { label: p.label, icon: p.icon, hint: p.hint, count: applyScreen(all.map(r => ({ ...r })), sanitizeScreen({ preset: k })).length }])),
+    presets: Object.fromEntries(Object.entries(SCREEN_PRESETS).map(([k, p]) => [k, { label: p.label, icon: p.icon, hint: p.hint, count: applyScreen(all.map(r => ({ ...r })), sanitizeScreen({ preset: k }), { members }).length }])),
+    indexes: Object.fromEntries(Object.entries(SCREEN_INDEXES).map(([k, v]) => [k, v[0]])), indexLoading, indexError, indexStocks: f.index && members?.size ? members.size : null,
     sorts: Object.fromEntries(Object.entries(SCREEN_SORTS).map(([k, v]) => [k, v[0]])), options: SCREEN_OPTIONS };
 }
 async function screenCharts(symbols) {

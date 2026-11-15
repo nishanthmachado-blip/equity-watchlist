@@ -6,18 +6,19 @@
   const vol = v => (!fin(v) ? "—" : v >= 1e7 ? `${(v / 1e7).toFixed(2)} Cr` : v >= 1e5 ? `${(v / 1e5).toFixed(1)} L` : v >= 1e3 ? `${Math.round(v / 1e3)} K` : String(v));
   const day = s => (s ? new Date(`${String(s).slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "2-digit", timeZone: "UTC" }) : "—");
   const PER = { table: 50, charts: 12 };
-  let d = null, q = { preset: "near" }, view = "charts", page = 0, charts = {}, timer = null, seq = 0;
+  let d = null, q = { preset: "near" }, view = "charts", page = 0, charts = {}, timer = null, seq = 0, fOpen = true, fSig = "";
+  try { fOpen = localStorage.getItem("scrFilters") !== "0"; } catch { /* private window */ }
   try { view = localStorage.getItem("scrView") === "table" ? "table" : "charts"; } catch { /* private window */ }
   const get = async url => { const r = await fetch(url, { credentials: "same-origin" }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.message || `Request failed (${r.status})`); return j; };
 
-  async function load() {
+  async function load(poll = false) {
     clearTimeout(timer); const my = ++seq;
     try { const j = await get(`/api/screens?${new URLSearchParams(q)}`); if (my !== seq) return; d = j; }
-    catch (e) { $("#scBody").innerHTML = `<p class="hint">Could not load the screens: ${esc(e.message)}</p>`; return; }
-    render();
-    if ((d.build.running || d.ath.running) && !$("#scView").hidden) timer = setTimeout(load, d.build.running ? 4000 : 15000);
+    catch (e) { if (!poll) $("#scBody").innerHTML = `<p class="hint">Could not load the screens: ${esc(e.message)}</p>`; return; }
+    render(poll);
+    if ((d.build.running || d.ath.running || d.indexLoading) && !$("#scView").hidden) timer = setTimeout(() => load(true), d.build.running || d.indexLoading ? 4000 : 15000);
   }
-  const setQ = patch => { const f = d.filter, cur = { high: f.high, below: f.below, minAvgVol: f.minAvgVol, minAvgValCr: f.minAvgValCr, minRelVol: f.minRelVol, newHighDays: f.newHighDays, ipoMonths: f.ipoMonths, aboveIpo: f.aboveIpo ? "1" : "0", above: f.above.join(","), sort: f.sort, ...patch };
+  const setQ = patch => { const f = d.filter, cur = { index: f.index, high: f.high, below: f.below, minAvgVol: f.minAvgVol, minAvgValCr: f.minAvgValCr, minRelVol: f.minRelVol, newHighDays: f.newHighDays, ipoMonths: f.ipoMonths, aboveIpo: f.aboveIpo ? "1" : "0", above: f.above.join(","), sort: f.sort, ...patch };
     q = Object.fromEntries(Object.entries(cur).filter(([, v]) => v !== null && v !== undefined && v !== "")); for (const k of Object.keys(q)) if (q[k] === "any") delete q[k]; page = 0; load(); };
 
   // ---- one small chart: candles, day moving averages (DMA), volume ----
@@ -70,7 +71,8 @@
   function filtersHtml() {
     const f = d.filter, O = d.options;
     return `<div class="sc-presets">${Object.entries(d.presets).map(([k, p]) => `<button type="button" class="sc-preset${f.preset === k && q.preset === k ? " on" : ""}" data-scp="${k}" title="${esc(p.hint)}"><span>${p.icon} ${esc(p.label)}</span><small>${p.count} stock${p.count === 1 ? "" : "s"}</small></button>`).join("")}</div>
-      <details class="sc-filters"${q.preset ? "" : " open"}><summary>Filters <span class="hint">${esc(d.presets[f.preset]?.hint || "your own mix")}</span></summary><div class="sc-fgrid">
+      <details class="sc-filters"${fOpen ? " open" : ""}><summary>Filters <span class="hint">${esc(d.presets[f.preset]?.hint || "your own mix")}</span></summary><div class="sc-fgrid">
+        ${sel("index", "Index", f.index, [["any", "Any (all liquid stocks)"], ...Object.entries(d.indexes)])}
         ${sel("high", "High", f.high, [["ath", "All-time high"], ["52w", "52-week high"]])}
         ${sel("below", "Distance from the high", f.below, [["any", "Any"], ...O.below.map(v => [v, `0–${v}% below`])])}
         ${sel("newHighDays", "Made a new high", f.newHighDays, [["any", "Any time"], ...O.newHighDays.map(v => [v, v === 1 ? "Today" : `In the last ${v} sessions`])])}
@@ -82,32 +84,41 @@
         <fieldset class="sc-above"><legend>Price above its</legend>${O.above.map(k => `<label><input type="checkbox" data-sca="${k}"${f.above.includes(k) ? " checked" : ""}> ${k} DMA</label>`).join("")}<label><input type="checkbox" data-scf="aboveIpo"${f.aboveIpo ? " checked" : ""}> IPO price</label></fieldset>
       </div></details>`;
   }
-  function render() {
+  // The page is three boxes (status, filters, results) so a refresh never rebuilds the filters while you are using them.
+  function render(poll = false) {
+    const body = $("#scBody");
+    if (!body.querySelector("#scStatus")) { body.innerHTML = '<div id="scStatus"></div><div id="scFilters"></div><div id="scResults"></div><p class="vs-fine">Closing prices from NSE\'s daily files, adjusted for splits and bonuses. A screen is a list to study, not a buy list: check the chart, the stop and the size (Trade desk) before any order. Not advice.</p>'; fSig = ""; }
+    $("#scStatus").innerHTML = statusHtml();
+    const show = d.ready || d.built, sig = show ? JSON.stringify([d.filter, q.preset || "", d.presets, d.indexes]) : "", busy = poll && $("#scFilters").contains(document.activeElement);
+    if (sig !== fSig && !busy) { // keep the keyboard where it was (the control you just changed)
+      const a = document.activeElement, was = $("#scFilters").contains(a) ? (a.dataset.scf ? `[data-scf="${a.dataset.scf}"]` : a.dataset.sca ? `[data-sca="${a.dataset.sca}"]` : null) : null;
+      $("#scFilters").innerHTML = show ? filtersHtml() : ""; fSig = sig; if (was) $(`#scFilters ${was}`)?.focus({ preventScroll: true });
+    }
     const per = PER[view], pages = Math.max(1, Math.ceil(d.rows.length / per)); page = Math.min(page, pages - 1);
     const rows = d.rows.slice(page * per, page * per + per);
-    const pager = `<div class="toolbar sc-bar"><b>${d.total} stock${d.total === 1 ? "" : "s"}</b>${d.total > d.rows.length ? `<span class="hint">showing the first ${d.rows.length}</span>` : ""}
+    const pager = `<div class="toolbar sc-bar"><b>${d.total} stock${d.total === 1 ? "" : "s"}</b>${d.filter.index ? `<span class="chip">${esc(d.indexes[d.filter.index])}</span>` : ""}${d.total > d.rows.length ? `<span class="hint">showing the first ${d.rows.length}</span>` : ""}
       <span class="sc-seg"><button type="button" class="${view === "charts" ? "on" : ""}" data-scv="charts">Charts</button><button type="button" class="${view === "table" ? "on" : ""}" data-scv="table">Table</button></span>
       ${pages > 1 ? `<span class="sc-pager"><button type="button" class="ghost" data-scg="-1"${page ? "" : " disabled"} aria-label="Previous page">←</button><span>${page + 1} / ${pages}</span><button type="button" class="ghost" data-scg="1"${page < pages - 1 ? "" : " disabled"} aria-label="Next page">→</button></span>` : ""}</div>`;
-    const empty = d.ready ? `<p class="nw-empty-row">No stock passes these filters on ${day(d.asOf)}. Loosen one of them (for example the volume, or the distance from the high).</p>` : "";
-    $("#scBody").innerHTML = statusHtml() + (d.ready || d.built ? filtersHtml() + pager + (rows.length ? (view === "charts" ? `<div class="sc-grid">${rows.map(cardHtml).join("")}</div>` : tableHtml(rows)) : empty) + (pages > 1 && rows.length > 6 ? pager : "") : "")
-      + '<p class="vs-fine">Closing prices from NSE\'s daily files, adjusted for splits and bonuses. A screen is a list to study, not a buy list: check the chart, the stop and the size (Trade desk) before any order. Not advice.</p>';
+    const empty = d.indexLoading ? `<p class="bk-act info">⏳ Fetching the list of ${esc(d.indexes[d.filter.index])} stocks from NSE…</p>` : d.indexError ? `<p class="bk-act warn">⚠ ${esc(d.indexError)}</p>` : d.ready ? `<p class="nw-empty-row">No stock passes these filters on ${day(d.asOf)}. Loosen one of them (for example the volume, or the distance from the high).</p>` : "";
+    $("#scResults").innerHTML = show ? pager + (rows.length ? (view === "charts" ? `<div class="sc-grid">${rows.map(cardHtml).join("")}</div>` : tableHtml(rows)) : empty) + (pages > 1 && rows.length > 6 ? pager : "") : "";
     if (view === "charts") { const need = rows.map(r => r.symbol).filter(s => charts[s] === undefined); if (need.length) loadCharts(need); }
   }
   async function loadCharts(symbols) {
     const my = seq;
     try { const j = await get(`/api/screens/charts?symbols=${encodeURIComponent(symbols.join(","))}`); Object.assign(charts, j.charts); for (const s of symbols) charts[s] ||= false; if (my === seq && view === "charts") renderKeep(); } catch { /* the cards keep "Loading chart…" */ }
   }
-  function renderKeep() { const y = window.scrollY; const open = $("#scBody .sc-filters")?.open; render(); if (open) { const f = $("#scBody .sc-filters"); if (f) f.open = true; } window.scrollTo(0, y); }
+  function renderKeep() { const y = window.scrollY; render(true); window.scrollTo(0, y); }
 
   document.addEventListener("click", async e => {
     if (!e.target.closest("#scView")) return;
     const p = e.target.closest("[data-scp]"), v = e.target.closest("[data-scv]"), g = e.target.closest("[data-scg]");
-    if (p) { q = { preset: p.dataset.scp }; page = 0; return load(); }
+    if (p) { q = { preset: p.dataset.scp, ...(d?.filter.index ? { index: d.filter.index } : {}) }; page = 0; return load(); } // the index stays when you switch screens
     if (v) { view = v.dataset.scv; try { localStorage.setItem("scrView", view); } catch { /* private window */ } page = 0; return renderKeep(); }
     if (g) { page += Number(g.dataset.scg); render(); return $("#scBody .sc-bar")?.scrollIntoView({ block: "start" }); }
     if (e.target.closest("#scReload")) { charts = {}; return load(); }
     if (e.target.closest("#scBuild")) { try { await fetch("/api/screens/build", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", credentials: "same-origin" }); } catch { /* shown on reload */ } return load(); }
   });
+  document.addEventListener("toggle", e => { if (e.target.classList?.contains("sc-filters")) { fOpen = e.target.open; try { localStorage.setItem("scrFilters", fOpen ? "1" : "0"); } catch { /* private window */ } } }, true);
   document.addEventListener("change", e => {
     if (!e.target.closest("#scView") || !d) return;
     const f = e.target.dataset.scf, a = e.target.dataset.sca;

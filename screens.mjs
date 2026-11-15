@@ -75,11 +75,13 @@ export const PRESETS = Object.freeze({
 });
 export const SORTS = { belowAth: ["Closest to the high", r => r.belowHigh, 1], relVol: ["Volume surge today", r => r.relVol, -1], avgVal: ["Most traded (₹)", r => r.avgValCr, -1], chg: ["Today's change", r => r.chgPct, -1], ret1m: ["1-month return", r => r.ret1m, -1], ret3m: ["3-month return", r => r.ret3m, -1], ipoSince: ["Gain over IPO price", r => r.ipo?.sincePct, -1], ipoNew: ["Newest listing", r => (r.ipo ? -Date.parse(r.ipo.day) : null), 1], symbol: ["Name", r => r.symbol, 1] };
 const BELOW = [3, 5, 10, 15, 20, 30], VOLS = [100000, 500000, 1000000, 2000000, 5000000], VALS = [1, 5, 10, 25, 50, 100], RELS = [1.5, 2, 3], HIGHDAYS = [1, 5, 10, 20], IPOM = [3, 6, 12, 18];
+// Index filter: key → [label on the page, NSE's index name]
+export const INDEXES = Object.freeze({ nifty50: ["Nifty 50", "NIFTY 50"], next50: ["Nifty Next 50", "NIFTY NEXT 50"], nifty100: ["Nifty 100", "NIFTY 100"], nifty200: ["Nifty 200", "NIFTY 200"], midcap150: ["Nifty Midcap 150", "NIFTY MIDCAP 150"], smallcap250: ["Nifty Smallcap 250", "NIFTY SMALLCAP 250"], nifty500: ["Nifty 500", "NIFTY 500"] });
 export const OPTIONS = { below: BELOW, minAvgVol: VOLS, minAvgValCr: VALS, minRelVol: RELS, newHighDays: HIGHDAYS, ipoMonths: IPOM, above: MAS };
 // q: plain strings from the page (URL query) → a clean filter. preset first, then anything set explicitly.
 export function sanitizeScreen(q = {}) {
   const base = PRESETS[q.preset]?.f || {}, has = k => q[k] !== undefined && q[k] !== null, pick = (k, list) => { if (!has(k)) return base[k] ?? null; const v = Number(q[k]); return list.includes(v) ? v : null; };
-  const f = { preset: PRESETS[q.preset] ? q.preset : null, high: has("high") ? (q.high === "52w" ? "52w" : "ath") : base.high || "ath",
+  const f = { preset: PRESETS[q.preset] ? q.preset : null, index: INDEXES[q.index] ? q.index : null, high: has("high") ? (q.high === "52w" ? "52w" : "ath") : base.high || "ath",
     below: pick("below", BELOW), minAvgVol: pick("minAvgVol", VOLS), minAvgValCr: pick("minAvgValCr", VALS), minRelVol: pick("minRelVol", RELS), newHighDays: pick("newHighDays", HIGHDAYS), ipoMonths: pick("ipoMonths", IPOM),
     aboveIpo: has("aboveIpo") ? q.aboveIpo === "1" || q.aboveIpo === true : !!base.aboveIpo,
     above: has("above") ? [...new Set(String(q.above).split(",").map(Number).filter(v => MAS.includes(v)))] : [...(base.above || [])],
@@ -87,8 +89,10 @@ export function sanitizeScreen(q = {}) {
     sort: SORTS[q.sort] ? q.sort : base.sort || "belowAth" };
   return f;
 }
-export function applyScreen(rows = [], f = {}) {
+// members: the Set of symbols in the chosen index (when one is chosen and its list is known)
+export function applyScreen(rows = [], f = {}, { members = null } = {}) {
   const out = rows.filter(r => {
+    if (members && !members.has(r.symbol)) return false;
     const below = f.high === "52w" ? r.below52 : r.belowAth; r.belowHigh = below;
     if (fin(f.below) && !(below <= f.below)) return false;
     if (fin(f.minAvgVol) && !(r.avgVol >= f.minAvgVol)) return false;

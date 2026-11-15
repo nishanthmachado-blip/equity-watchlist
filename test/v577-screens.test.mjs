@@ -89,13 +89,15 @@ test("server: build the history from daily files, then the three screens, charts
     if (m) { const d = `${m[3]}-${m[2]}-${m[1]}`; hits.files++; if (!idx.has(d) || d === holiday) { res.writeHead(404); return res.end("no file"); } res.writeHead(200, { "Content-Type": "text/csv" }); return res.end(csv(d)); }
     if (y) { hits.yahoo.push(`${y[1]}:${u.searchParams.get("range")}:${u.searchParams.get("interval")}`); const hi = { RISER: 80, NEARHI: 210, FARAWAY: 300, BONUSCO: 520, PRICEY: 2400 }[y[1]]; if (!hi) { res.writeHead(404); return res.end("{}"); }
       res.writeHead(200, { "Content-Type": "application/json" }); return res.end(JSON.stringify({ chart: { result: [{ meta: {}, timestamp: [1.4e9, 1.5e9], indicators: { quote: [{ open: [hi * 0.8, hi * 0.9], high: [hi, hi * 0.95], low: [hi * 0.7, hi * 0.8], close: [hi * 0.9, hi * 0.9], volume: [1, 1] }] } }] } })); }
+    if (/ind_nifty50list\.csv$/.test(u.pathname)) { res.writeHead(200, { "Content-Type": "text/csv" }); return res.end("Company Name,Industry,Symbol,Series,ISIN Code\nRiser Ltd,IT,RISER,EQ,INE000A01011\nNear High Ltd,Banks,NEARHI,EQ,INE000A01012\nFar Away Ltd,Oil,FARAWAY,EQ,INE000A01013\n"); }
+    if (u.pathname.startsWith("/api/equity-stockIndices") || /ind_.*list\.csv$/i.test(u.pathname)) { res.writeHead(404); return res.end("{}"); }
     if (u.pathname === "/api/public-past-issues") { res.writeHead(200, { "Content-Type": "application/json" }); return res.end(JSON.stringify([{ symbol: "NEWIPO", company: "New Ipo Ltd", issuePrice: "120" }])); }
     res.writeHead(200, { "Content-Type": "text/html", "Set-Cookie": "nsit=x; Path=/" }); res.end("<html></html>");
   });
   await new Promise(r => fake.listen(0, "127.0.0.1", r)); const fb = `http://127.0.0.1:${fake.address().port}`, dead = "http://127.0.0.1:9";
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "ew-577-")), port = await freePort();
   const child = spawn(process.execPath, ["server.mjs"], { cwd: root, env: { ...process.env, PORT: String(port), DATA_DIR: dataDir, SETUP_CODE: "c577", AUTO_FUNDAMENTALS: "0", KITE_MCP_ENABLED: "0", EOD: "0", BACKUP: "0", ANGEL_PRICES: "0", PRICE_SOURCES: "nse",
-    NSE_BASE: fb, NSE_ARCHIVE_BASE: fb, YAHOO_CHART_BASE: fb, YAHOO_BASE: dead, SCREENER_BASE: dead, STOOQ_BASE: dead, SCREENS_GAP_MS: "0", SCREENS_ATH_GAP_MS: "0", SCREENS_DAYS: "262" }, stdio: ["ignore", "pipe", "pipe"] });
+    NSE_BASE: fb, NSE_ARCHIVE_BASE: fb, NIFTYINDICES_BASE: fb, YAHOO_CHART_BASE: fb, YAHOO_BASE: dead, SCREENER_BASE: dead, STOOQ_BASE: dead, SCREENS_GAP_MS: "0", SCREENS_ATH_GAP_MS: "0", SCREENS_DAYS: "262" }, stdio: ["ignore", "pipe", "pipe"] });
   let log = ""; child.stdout.on("data", d => log += d); child.stderr.on("data", d => log += d);
   const call = async (p, { cookie, body } = {}) => { const r = await fetch(`http://127.0.0.1:${port}${p}`, { method: body ? "POST" : "GET", headers: { ...(cookie ? { Cookie: cookie } : {}), ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined }); const t = await r.text(); let json = null; try { json = JSON.parse(t); } catch { /* text */ } return { status: r.status, json, cookie: (r.headers.get("set-cookie") || "").split(";")[0] }; };
   try {
@@ -125,6 +127,14 @@ test("server: build the history from daily files, then the three screens, charts
     assert.deepEqual(bo.rows.map(r => r.symbol), ["RISER"]); assert.equal(bo.rows[0].above[220], true); assert.ok(bo.rows[0].sma220 > 0);
     assert.deepEqual((await call("/api/screens?minAvgValCr=25&minAvgVol=100000&sort=symbol", { cookie: me })).json.rows.map(r => r.symbol), ["BONUSCO", "FARAWAY", "FLOPIPO", "NEARHI", "NEWIPO", "RISER"]);
     assert.ok((await call("/api/screens?below=30&sort=symbol", { cookie: me })).json.rows.some(r => r.symbol === "PRICEY"), "a low-volume stock shows once the volume filter is off");
+    // index filter: the list is fetched in the background the first time, then only its stocks pass (and it stays when the screen changes)
+    let ix = null; for (let i = 0; i < 50; i++) { ix = (await call("/api/screens?preset=near&index=nifty50", { cookie: me })).json; if (!ix.indexLoading) break; await new Promise(r => setTimeout(r, 200)); }
+    assert.equal(ix.indexLoading, false); assert.equal(ix.indexError, null); assert.equal(ix.filter.index, "nifty50"); assert.equal(ix.indexStocks, 3); assert.equal(ix.indexes.midcap150, "Nifty Midcap 150");
+    assert.deepEqual(ix.rows.map(r => r.symbol), ["RISER", "NEARHI"]); assert.deepEqual(Object.fromEntries(Object.entries(ix.presets).map(([k, p]) => [k, p.count])), { near: 2, ipo: 0, breakout: 1 });
+    assert.deepEqual((await call("/api/screens?index=nifty50&below=30&minAvgVol=100000&sort=symbol", { cookie: me })).json.rows.map(r => r.symbol), ["NEARHI", "RISER"]);
+    assert.equal((await call("/api/screens?index=bogus", { cookie: me })).json.filter.index, null);
+    let bad = null; for (let i = 0; i < 50; i++) { bad = (await call("/api/screens?index=smallcap250", { cookie: me })).json; if (!bad.indexLoading) break; await new Promise(r => setTimeout(r, 200)); }
+    assert.match(bad.indexError, /Nifty Smallcap 250 stocks could not be fetched/); assert.deepEqual(bad.rows, []);
     // charts for the grid
     const ch = (await call("/api/screens/charts?symbols=riser,BONUSCO,NEWIPO,NOPE,../x", { cookie: me })).json.charts;
     assert.deepEqual(Object.keys(ch).sort(), ["BONUSCO", "NEWIPO", "RISER"]); assert.equal(ch.RISER.c.length, 126); assert.ok(ch.RISER.s200.at(-1) > 0); assert.ok(Math.max(...ch.BONUSCO.h) < 520, "adjusted candles"); assert.equal(ch.NEWIPO.c.length, N - ipoAt);

@@ -1,5 +1,9 @@
 # Equity Watchlist MVP
 
+## v5.77.2: Stock screens: index filter (Nifty 50, Next 50, Midcap 150, Smallcap 250…), and the Filters box stays open
+- **Index** filter, first in Filters: Any, Nifty 50, Nifty Next 50, Nifty 100, Nifty 200, Nifty Midcap 150, Nifty Smallcap 250, Nifty 500. It works with every screen and filter, the three screens' counts follow it, and it stays selected when you switch screens. The list of stocks comes from NSE (the same lists Smart indices uses), fetched in the background the first time you pick an index and refreshed weekly; if NSE refuses, the page says so and tries again.
+- Fix: the **Filters** box closed by itself every time the page refreshed (after each change, when charts loaded, and every few seconds while all-time highs were being fetched), which also shut any open drop-down. The filters are now drawn separately from the results: they stay open until you close them (remembered on this device), keep the keyboard on the control you just changed, and are never redrawn by a background refresh while you are using them.
+
 ## v5.77.1: Stock screens: DMA lines, 10 DMA on IPO charts and 220 DMA on the high screens
 - The charts and filters now say **DMA** (day moving average) instead of SMA: "10 DMA", "220 DMA". The numbers are the same simple average of daily closes.
 - **IPO screens** (IPO winners, or any filter on listing age / IPO price) draw the **10 DMA**, with the 20 and 50 DMA.
