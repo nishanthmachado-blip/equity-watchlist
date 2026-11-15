@@ -46,6 +46,7 @@ import { peopleOf, settleUp, sanitizeSettlement, DEFAULT_MODES, CATEGORIES as EX
 import { parseMfapi, seriesStats, barsToSeries, reviewFunds, fundIdeas, diffFundAlerts, portfolioChurn } from "./mfreview.mjs";
 import { sanitizeThemePlan, parseThemePaste, themePlanView, diffThemeAlerts, themeDefaults, THEME_ICONS } from "./themeplan.mjs";
 import { backtestBars, summarize, perStock, sanitizeBacktest, BACKTEST_SETUPS, BACKTEST_EXITS, backtestAll, compareSetups, indexUpDays, entryTags } from "./backtest.mjs";
+import { barStats, screenRow, sanitizeScreen, applyScreen, miniChart, liquidUniverse, newListings, parsePastIssues, athFromBars, splitAdjust, adjFactor, PRESETS as SCREEN_PRESETS, SORTS as SCREEN_SORTS, OPTIONS as SCREEN_OPTIONS } from "./screens.mjs";
 import { marketRegime, openRisk, checkTrade, edgeReport, sanitizeDesk, DESK_DEFAULTS } from "./tradedesk.mjs";
 import { sanitizeTrail, applyTrail, trailChanges, TRAIL_RULES } from "./trailstop.mjs";
 import { PROFILES, STYLES, buildModel, assetMix } from "./model.mjs";
@@ -2679,6 +2680,7 @@ async function eodUniverse() {
     { const m = await readJson(muhuratFile(), { picks: [] }); for (const p of [...(m.picks || []), ...(m.watch || [])]) if (p.symbol) set.add(String(p.symbol).toUpperCase()); } // Diwali Muhurat picks and watchlist: closing prices kept
   });
   for (const x of SEED_STOCKS) set.add(x.symbol);
+  { const ss = await screensState().catch(() => null); for (const x of ss?.universe || []) set.add(x); for (const x of Object.keys(ss?.listings || {})) set.add(x); } // the Screens page's stocks
   return set;
 }
 // One trading day → bars for the tracked symbols (returned, so a backfill can batch the writes)
@@ -2698,7 +2700,9 @@ async function eodIngest(day, universe) {
   // the full day's closes (every listed stock) for quick lookups, and the official close into the live store
   const prevLatest = await readJson(eodLatestFile, { day: "" });
   if (!prevLatest.day || got.day >= prevLatest.day) await writeJson(eodLatestFile, { day: got.day, prices: Object.fromEntries(got.all.map(r => [r.symbol, { c: r.close, p: r.prev, h: r.high, l: r.low, v: r.volume }])) }); // a backfilled older day must not replace it
+  await screensOnDay(got.day, got.all).catch(e => console.error(`[screens] ${e.message}`)); // before the day joins the market store: it compares with the day before
   await recordMarketDay(got.day, got.all).catch(() => {});
+  eodGen++;
   const asOf = new Date(`${got.day}T10:00:00Z`).toISOString();
   for (const [sym, b] of got.bars) { const k = `NSE:${sym}`, c = livePriceCache.get(k); if (!c || (Date.parse(c.asOf || "") || 0) < Date.parse(asOf) || /saved/.test(c.source || "")) setLive(k, { price: b.c, prevClose: b.p, low: null, high: null, source: "NSE close", asOf }); }
   return got;
@@ -2740,6 +2744,135 @@ setInterval(() => { const n = new Date(Date.now() + 5.5 * 3600e3), m = n.getUTCH
 if (!process.env.NODE_TEST_CONTEXT && process.env.EOD !== "0") setTimeout(() => runEod().catch(() => {}), 20e3).unref();
 // Other sources' history (Yahoo, Kite, NSE API, Screener) is kept too, so a stock fetched once never needs that site again
 function eodSeed(sym, bars) { if (bars?.length && /^[A-Z0-9&-]+$/.test(sym)) eodSave(sym, bars.map(b => ({ t: b.t, c: b.c, h: b.h ?? b.c, l: b.l ?? b.c, v: b.v ?? null }))).catch(() => {}); }
+
+// ---- Stock screens (screens.mjs): a Finviz-style screener on NSE's daily files (shared: prices are public) ----
+// A one-time pass over ~330 daily files (oldest first) saves a price history for every liquid stock and notes each stock
+// that starts trading during it (a new listing). After that the evening file keeps it current. All-time highs come from
+// Yahoo's monthly full history, one stock at a time in the background; until a stock's is in, its high is the highest
+// price in our saved history. The page itself only reads saved data.
+const screensFile = path.join(DATA_DIR, "screens-state.json"), athFile = path.join(DATA_DIR, "ath.json"), ipoFile = path.join(DATA_DIR, "ipo-issues.json");
+const SCREENS_MIN_CR = Number(process.env.SCREENS_MIN_VALUE_CR) || 2, SCREENS_DAYS = Number(process.env.SCREENS_DAYS) || 330, SCREENS_GAP = () => Number(process.env.SCREENS_GAP_MS ?? process.env.EOD_SPACING_MS ?? 2500), ATH_GAP = () => Number(process.env.SCREENS_ATH_GAP_MS ?? 1300);
+let scrMem = null, athMem = null, ipoMem = null, scrRowsMemo = null, eodGen = 0, scrNames = null;
+const scrJob = { running: false, done: 0, total: 0, error: null, at: 0 }, athJob = { running: false, done: 0, total: 0, error: null, at: 0 };
+async function screensState() { if (!scrMem) { scrMem = await readJson(screensFile, { universe: [], known: null, listings: {}, doneThrough: null, built: null }); scrMem.listings ||= {}; scrMem.universe ||= []; } return scrMem; }
+async function athStore() { return (athMem ||= await readJson(athFile, {})); }
+async function ipoIssues() { return (ipoMem ||= await readJson(ipoFile, { at: 0, issues: {} })); }
+const saveScreens = () => writeJson(screensFile, scrMem);
+async function screenNames() { if (scrNames && Date.now() - scrNames.at < 6 * 3600e3) return scrNames.map; const m = new Map(); for (const x of (await scripMaster().catch(() => ({ list: [] }))).list || []) if (x.symbol && x.exchange !== "BSE" && !m.has(x.symbol)) m.set(x.symbol, x.name || x.symbol); scrNames = { at: Date.now(), map: m }; return m; }
+// NSE's list of past public issues gives the issue price (best effort; without it the listing-day open is the IPO price)
+function refreshIpoIssues() {
+  (async () => { const cur = await ipoIssues(); if (Date.now() - (cur.tried || 0) < 24 * 3600e3) return; cur.tried = Date.now();
+    try { const issues = parsePastIssues(await fetchNseJson("/api/public-past-issues", { referer: "https://www.nseindia.com/market-data/all-upcoming-issues-ipo", soft: true })); if (Object.keys(issues).length) { ipoMem = { at: Date.now(), tried: cur.tried, issues: { ...cur.issues, ...issues } }; scrRowsMemo = null; } }
+    catch { /* optional */ }
+    await writeJson(ipoFile, ipoMem); })().catch(() => {});
+}
+async function runScreenBuild() {
+  if (scrJob.running) return scrJob; Object.assign(scrJob, { running: true, error: null, at: Date.now(), done: 0, total: 0 });
+  try {
+    const st = await screensState(), now = new Date(Date.now() + 5.5 * 3600e3), today = now.toISOString().slice(0, 10), afterPublish = now.getUTCHours() * 60 + now.getUTCMinutes() >= 18 * 60 + 10;
+    // which stocks: needs a few weeks of whole-market closes to rank by traded value
+    for (const day of weekdaysBack(today, 18)) {
+      const mk = await marketStore(); if (mk.days.length >= 10) break; if (mk.days.includes(day) || (day === today && !afterPublish)) continue;
+      const b = await fetchBhavcopy(day); if (b?.rows?.length) await recordMarketDay(b.day || day, b.rows);
+      await new Promise(r => setTimeout(r, SCREENS_GAP()));
+    }
+    const names = await screenNames(), liquid = liquidUniverse(await marketStore(), { minValueCr: SCREENS_MIN_CR }).filter(x => !isEtf(x, names.get(x) || ""));
+    if (!liquid.length) throw new Error("NSE's daily price files could not be read yet; try again in a while.");
+    st.universe = [...new Set([...st.universe, ...liquid])];
+    const save = new Set([...st.universe, ...(await eodUniverse()), ...Object.keys(st.listings)]), known = st.known ? new Set(st.known) : null, K = { set: known };
+    const todo = weekdaysBack(today, SCREENS_DAYS).reverse().filter(d => (d < today || afterPublish) && (!st.doneThrough || d > st.doneThrough));
+    scrJob.total = todo.length;
+    const pend = new Map(), flush = async day => { for (const [sym, add] of pend) await eodSave(sym, add); pend.clear(); if (day) st.doneThrough = day; st.known = K.set ? [...K.set] : null; await saveScreens(); eodGen++; };
+    let n = 0, lastDay = null;
+    for (const day of todo) {
+      const b = await fetchBhavcopy(day);
+      if (b?.rows?.length) {
+        const d = b.day || day, t = dayToT(d);
+        if (!K.set) K.set = new Set(b.rows.map(r => r.symbol)); // the first day: everything on it is an old listing
+        else for (const x of newListings(K.set, b.rows, d)) { if (isEtf(x.symbol, names.get(x.symbol) || "")) continue; st.listings[x.symbol] = { day: x.day, open: x.open, high: x.high, low: x.low, close: x.close }; save.add(x.symbol); }
+        for (const r of b.rows) { K.set.add(r.symbol); if (save.has(r.symbol)) (pend.get(r.symbol) || pend.set(r.symbol, []).get(r.symbol)).push({ t, o: r.open ?? null, c: r.close, h: r.high ?? r.close, l: r.low ?? r.close, v: r.volume ?? null, p: r.prev ?? null }); }
+      }
+      lastDay = day; scrJob.done++;
+      if (++n % 20 === 0) await flush(day);
+      await new Promise(r => setTimeout(r, SCREENS_GAP()));
+    }
+    await flush(lastDay); st.built = new Date().toISOString(); st.universeAt = Date.now(); await saveScreens(); scrRowsMemo = null;
+    console.log(`[screens] history ready: ${st.universe.length} stocks, ${Object.keys(st.listings).length} new listings`);
+    runAthSeed().catch(() => {}); refreshIpoIssues();
+  } catch (e) { scrJob.error = e.rateLimited ? "NSE's file server is rate-limiting; the build resumes where it stopped when you open this page later." : e.message; if (scrMem) await saveScreens().catch(() => {}); }
+  finally { scrJob.running = false; scrJob.at = Date.now(); }
+  return scrJob;
+}
+// All-time highs: Yahoo's monthly bars over a stock's whole listed life (one small request a stock, paced; stops when Yahoo says so)
+async function runAthSeed() {
+  if (athJob.running || chartCooldown()) return athJob;
+  const st = await screensState(), ath = await athStore(), week = 7 * 864e5;
+  const todo = st.universe.filter(x => !st.listings[x] && (!ath[x] || (ath[x].none && Date.now() - ath[x].at > week)));
+  if (!todo.length) return athJob;
+  Object.assign(athJob, { running: true, error: null, at: Date.now(), done: 0, total: todo.length });
+  try {
+    for (const sym of todo) {
+      try { const { bars } = await fetchChart(sym, { range: "max", interval: "1mo" }), a = athFromBars(bars); ath[sym] = a ? { ...a, at: Date.now() } : { none: true, at: Date.now() }; }
+      catch (e) { if (e.rateLimited) { athJob.error = "Yahoo is rate-limiting; the rest is fetched later."; break; } ath[sym] = { none: true, at: Date.now() }; }
+      athJob.done++; if (athJob.done % 25 === 0) { await writeJson(athFile, ath); scrRowsMemo = null; }
+      await new Promise(r => setTimeout(r, ATH_GAP()));
+    }
+    await writeJson(athFile, ath); scrRowsMemo = null;
+  } finally { athJob.running = false; athJob.at = Date.now(); }
+  return athJob;
+}
+// Each evening's file: new listings, splits / bonuses against the saved all-time highs, and newly liquid stocks once a week
+async function screensOnDay(day, rows) {
+  const st = await screensState(); if (!st.built || !st.known || (st.doneThrough && day <= st.doneThrough)) return;
+  const known = new Set(st.known), names = await screenNames(), t = dayToT(day);
+  for (const x of newListings(known, rows, day)) {
+    if (isEtf(x.symbol, names.get(x.symbol) || "")) continue;
+    st.listings[x.symbol] = { day: x.day, open: x.open, high: x.high, low: x.low, close: x.close };
+    const r = rows.find(q => q.symbol === x.symbol); await eodSave(x.symbol, [{ t, o: r.open ?? null, c: r.close, h: r.high ?? r.close, l: r.low ?? r.close, v: r.volume ?? null, p: r.prev ?? null }]);
+  }
+  for (const r of rows) known.add(r.symbol);
+  const mk = await marketStore(), prevDay = (mk.days || []).filter(d => d < day).at(-1), P = prevDay ? mk.closes[prevDay] : null, ath = await athStore(); let changed = false;
+  if (P) for (const r of rows) { const a = ath[r.symbol]; if (!a?.ath) continue; const f = adjFactor(r.prev, P[r.symbol]?.[0]); if (f) { a.ath = Math.round(a.ath * f * 100) / 100; changed = true; } }
+  if (changed) await writeJson(athFile, ath);
+  const old = Date.now() - 20 * 30.44 * 864e5; for (const [sym, l] of Object.entries(st.listings)) if (Date.parse(l.day) < old) delete st.listings[sym];
+  if (Date.now() - (st.universeAt || 0) > 7 * 864e5) { const more = liquidUniverse(mk, { minValueCr: SCREENS_MIN_CR }).filter(x => !isEtf(x, names.get(x) || "")); st.universe = [...new Set([...st.universe, ...more])]; st.universeAt = Date.now(); }
+  st.doneThrough = day; st.known = [...known]; await saveScreens(); scrRowsMemo = null;
+}
+// Every stock's numbers, worked out once per data change (the evening file, a build step, new all-time highs)
+async function screenRows() {
+  if (scrRowsMemo?.gen === eodGen && scrRowsMemo.rows) return scrRowsMemo.rows;
+  if (scrRowsMemo?.gen === eodGen && scrRowsMemo.p) return scrRowsMemo.p;
+  const gen = eodGen, p = (async () => {
+    const [st, ath, ipo, names] = await Promise.all([screensState(), athStore(), ipoIssues(), screenNames()]), today = istDay(), rows = [];
+    for (const sym of new Set([...st.universe, ...Object.keys(st.listings)])) {
+      const bars = splitAdjust(await eodBars(sym)); if (bars.length < 2) continue;
+      const l = st.listings[sym], row = screenRow(sym, barStats(l ? bars.filter(b => b.t >= dayToT(l.day) - 86400) : bars), { name: names.get(sym) || ipo.issues?.[sym]?.name || sym, ath: ath[sym]?.ath ? ath[sym] : null, listing: l || null, issue: l ? ipo.issues?.[sym] : null, today });
+      if (row && Date.parse(today) - Date.parse(row.day) < 12 * 864e5) rows.push(row); // stocks that stopped trading drop out
+    }
+    scrRowsMemo = { gen, rows }; return rows;
+  })();
+  scrRowsMemo = { gen, p };
+  return p;
+}
+async function screensView(q) {
+  const st = await screensState(), f = sanitizeScreen(q);
+  if (process.env.SCREENS_AUTO !== "0" && !process.env.NODE_TEST_CONTEXT) {
+    if (!st.built && !scrJob.running && Date.now() - scrJob.at > 10 * 60e3) runScreenBuild().catch(() => {});
+    else if (st.built && !athJob.running && Date.now() - athJob.at > 30 * 60e3) { runAthSeed().catch(() => {}); refreshIpoIssues(); }
+  }
+  const all = await screenRows(), rows = applyScreen(all.map(r => ({ ...r })), f), ath = await athStore(), ipo = await ipoIssues();
+  const needAth = st.universe.filter(x => !st.listings[x]), haveAth = needAth.filter(x => ath[x]?.ath).length;
+  return { ready: all.length > 0, built: st.built || null, asOf: all.reduce((a, r) => (r.day > a ? r.day : a), ""), stocks: all.length, listings: Object.keys(st.listings).length, historyDays: all.length ? Math.max(...all.map(r => r.days)) : 0,
+    build: { running: scrJob.running, done: scrJob.done, total: scrJob.total, error: scrJob.error }, ath: { running: athJob.running, done: athJob.done, total: athJob.total, error: athJob.error, have: haveAth, need: needAth.length },
+    ipoPrices: Object.keys(ipo.issues || {}).length, filter: f, total: rows.length, rows: rows.slice(0, 300),
+    presets: Object.fromEntries(Object.entries(SCREEN_PRESETS).map(([k, p]) => [k, { label: p.label, icon: p.icon, hint: p.hint, count: applyScreen(all.map(r => ({ ...r })), sanitizeScreen({ preset: k })).length }])),
+    sorts: Object.fromEntries(Object.entries(SCREEN_SORTS).map(([k, v]) => [k, v[0]])), options: SCREEN_OPTIONS };
+}
+async function screenCharts(symbols) {
+  const st = await screensState(), out = {};
+  for (const sym of symbols.slice(0, 24)) { if (!/^[A-Z0-9&-]{1,20}$/.test(sym)) continue; const l = st.listings[sym], bars = splitAdjust(await eodBars(sym)); if (bars.length >= 2) out[sym] = miniChart(l ? bars.filter(b => b.t >= dayToT(l.day) - 86400) : bars); }
+  return out;
+}
 
 // ---- Swing ideas: a daily scan of daily charts (shared cache: prices are public), ranked per account ----
 const swingScanFile = path.join(DATA_DIR, "swing-scan.json");
@@ -4310,6 +4443,9 @@ async function appHandler(req, res, url) {
         return reply(res, 200, { ...(await muhuratPage()), notice });
       } catch (e) { return reply(res, 400, { message: e.message }); }
     }
+    if (url.pathname === "/api/screens" && req.method === "GET") return reply(res, 200, await screensView(Object.fromEntries(url.searchParams)));
+    if (url.pathname === "/api/screens/charts" && req.method === "GET") return reply(res, 200, { charts: await screenCharts(String(url.searchParams.get("symbols") || "").toUpperCase().split(",").filter(Boolean)) });
+    if (url.pathname === "/api/screens/build" && req.method === "POST") { runScreenBuild().catch(() => {}); await new Promise(r => setTimeout(r, 50)); return reply(res, 200, { build: { running: scrJob.running, done: scrJob.done, total: scrJob.total, error: scrJob.error } }); }
     if (url.pathname === "/api/desk" || url.pathname.startsWith("/api/desk/")) {
       const op = url.pathname.slice("/api/desk".length).replace(/^\//, "");
       try {

@@ -1,5 +1,27 @@
 # Equity Watchlist MVP
 
+## v5.77.0: Stock screens: a Finviz-style screener for NSE stocks, with a page of charts
+A new screen, **🔭 Stock screens** (side menu). It works on NSE's own daily price files, so it covers every stock that trades about ₹2 Cr or more a day (not only your watchlist), plus every new listing.
+
+**Three ready-made screens** (each shows how many stocks pass today)
+- **🚀 Near all-time high + heavy volume**: price 0–10% below the all-time high and an average volume over 20 lakh shares a day (Finviz's "0–10% below high" with "average volume over 2M").
+- **🆕 IPO winners**: listed in the last 18 months, above the IPO price and above the 10-day average.
+- **🏔 New all-time high, above 220-DMA**: made a new all-time high in the last 5 sessions and trades above the 220-day average.
+
+**Filters** (open "Filters"; changing one makes it your own mix): all-time or 52-week high · distance from the high (0–3% … 0–30%) · made a new high (today, last 5 / 10 / 20 sessions) · average volume (1 lakh … 50 lakh shares) · average traded value (₹1 Cr … ₹100 Cr a day) · volume today against its average (1.5×, 2×, 3×) · listed in the last 3 / 6 / 12 / 18 months · price above its 10 / 20 / 50 / 200 / 220-day average · above the IPO price · order by closeness to the high, volume surge, traded value, today's change, 1-month or 3-month return, gain over the IPO price, newest listing.
+
+**Charts or Table**
+- **Charts** (default): 12 daily candle charts a page, about 6 months each, with the 20 / 50 / 200-day averages, volume bars, the last price tag, and how far the stock is from its high. 📈 opens the app's full chart.
+- **Table**: price, today's change, distance from the high (with the high and its date), average volume and traded value, today's volume against average, 1-month and 3-month return, above / below the 10, 50 and 220-day averages, and for new listings the listing date and gain over the IPO price.
+
+**Where the numbers come from**
+- **Price history**: the first time you open the page the app reads about 330 of NSE's daily files, oldest first, one every few seconds (about 15 minutes, once; it resumes if NSE throttles). After that the evening file keeps it current. Prices are adjusted for splits and bonuses using the previous close NSE prints in the file.
+- **All-time highs**: from Yahoo's monthly history of each stock's whole listed life, one stock at a time in the background. Until a stock's is in, its "high" is the highest price in the saved history (about 15 months) and is marked with **\***. The status line shows how many are known.
+- **New listings**: a stock that starts trading during the saved history. The IPO price is the issue price from NSE's list of past issues when that can be read, otherwise the listing-day opening price (the page says which). A renamed stock can look like a new listing.
+- ETFs are left out. Settings: `SCREENS_MIN_VALUE_CR` (default 2), `SCREENS_DAYS` (330).
+
+A screen is a list to study, not a buy list. Files: `screens.mjs`, `public/screens.js`; API `/api/screens`, `/api/screens/charts`, `/api/screens/build`; shared data `screens-state.json`, `ath.json`, `ipo-issues.json`, `eod/`. Tests: `test/v577-screens.test.mjs` (the whole build against fake NSE files and a fake Yahoo).
+
 ## v5.76.0: Trade desk: market regime, risk guard, your edge from real trades, every setup backtested
 A new screen, **🎯 Trade desk** (side menu), with four tools for swing trading. Everything on the page is read from data the app already has; only "Test all setups" fetches price history, in the background.
 
