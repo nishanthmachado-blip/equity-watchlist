@@ -20,10 +20,12 @@
   const setQ = patch => { const f = d.filter, cur = { high: f.high, below: f.below, minAvgVol: f.minAvgVol, minAvgValCr: f.minAvgValCr, minRelVol: f.minRelVol, newHighDays: f.newHighDays, ipoMonths: f.ipoMonths, aboveIpo: f.aboveIpo ? "1" : "0", above: f.above.join(","), sort: f.sort, ...patch };
     q = Object.fromEntries(Object.entries(cur).filter(([, v]) => v !== null && v !== undefined && v !== "")); for (const k of Object.keys(q)) if (q[k] === "any") delete q[k]; page = 0; load(); };
 
-  // ---- one small chart: candles, 20 / 50 / 200-day averages, volume ----
-  function chartSvg(c) {
+  // ---- one small chart: candles, day moving averages (DMA), volume ----
+  // Which averages a chart draws: the 10-DMA on IPO screens, the 220-DMA on the "high" screens, plus any ticked in the filters.
+  const maSet = () => { const f = d.filter, ipo = f.preset === "ipo" || fin(f.ipoMonths) || f.aboveIpo; return [...new Set([...(ipo ? [10, 20, 50] : [20, 50, 220]), ...f.above])].sort((a, b) => a - b).slice(0, 5); };
+  function chartSvg(c, mas) {
     const n = c.c.length, W = 420, H = 210, R = 46, T = 6, VH = 30, PH = H - VH - 22, x = i => (i + 0.5) * (W - R) / n, cw = Math.max(1, (W - R) / n * 0.62);
-    const all = [...c.h, ...c.l, ...c.s20, ...c.s50, ...c.s200].filter(v => fin(v) && v > 0); let lo = Math.min(...c.l), hi = Math.max(...c.h);
+    const all = [...c.h, ...c.l, ...mas.flatMap(k => c[`s${k}`] || [])].filter(v => fin(v) && v > 0); let lo = Math.min(...c.l), hi = Math.max(...c.h);
     for (const v of all) if (v >= lo * 0.85 && v <= hi * 1.15) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
     const pad = (hi - lo) * 0.04 || 1; lo -= pad; hi += pad;
     const y = v => T + (hi - v) / (hi - lo) * PH, vmax = Math.max(...c.v, 1), f = v => v.toFixed(1);
@@ -35,7 +37,7 @@
       s += `<line x1="${f(xx)}" x2="${f(xx)}" y1="${f(y(c.h[i]))}" y2="${f(y(c.l[i]))}" class="${k}"/><rect x="${f(xx - cw / 2)}" y="${f(top)}" width="${f(cw)}" height="${f(Math.max(0.8, bot - top))}" class="${k}"/>`;
       const vh = c.v[i] / vmax * VH; s += `<rect x="${f(xx - cw / 2)}" y="${f(H - 16 - vh)}" width="${f(cw)}" height="${f(vh)}" class="v ${k}"/>`; }
     const line = (arr, k) => { let p = "", on = false; arr.forEach((v, i) => { if (fin(v) && v >= lo && v <= hi) { p += `${on ? "L" : "M"}${f(x(i))} ${f(y(v))}`; on = true; } else on = false; }); return p ? `<path d="${p}" class="ma ${k}"/>` : ""; };
-    s += line(c.s200, "m200") + line(c.s50, "m50") + line(c.s20, "m20");
+    s += [...mas].reverse().map(k => line(c[`s${k}`] || [], `m${k}`)).join("");
     const last = c.c[n - 1]; s += `<rect x="${W - R}" y="${f(y(last) - 7)}" width="${R}" height="14" class="tag"/><text x="${W - R + 3}" y="${f(y(last) + 4)}" class="tagt">${last >= 1000 ? Math.round(last).toLocaleString("en-IN") : last.toFixed(last >= 100 ? 1 : 2)}</text>`;
     return `<svg viewBox="0 0 ${W} ${H}" class="sc-svg" role="img" aria-label="Daily price chart">${s}</svg>`;
   }
@@ -43,15 +45,15 @@
   const ipoTxt = r => (r.ipo ? `Listed ${day(r.ipo.day)} · ${pc(r.ipo.sincePct)} on ${r.ipo.baseKind === "issue price" ? "the issue price" : "listing-day open"} ${inr(r.ipo.base)}` : "");
   const chartBtn = r => `<button type="button" class="ch-mini" data-chart="${esc(r.symbol)}" data-chart-name="${esc(r.name)}" title="Open the full chart" aria-label="Open the full chart of ${esc(r.symbol)}">📈</button>`;
   function cardHtml(r) {
-    const c = charts[r.symbol];
+    const c = charts[r.symbol], mas = maSet();
     return `<article class="sc-card"><div class="sc-head"><div><b>${esc(r.symbol)}</b> ${chartBtn(r)}<small>${esc(r.name)}</small></div><div class="sc-px"><b>${inr(r.price)}</b> <span class="${cls(r.chgPct)}">${pc(r.chgPct, 2)}</span><small>${esc(highTxt(r))} · ${fin(r.relVol) ? `${r.relVol}× vol` : `avg ${vol(r.avgVol)}`}</small></div></div>
-      ${c ? `<div class="sc-ma"><span class="m20">SMA 20 · ${inr(r.sma20)}</span><span class="m50">SMA 50 · ${inr(r.sma50)}</span><span class="m200">SMA 200 · ${inr(r.sma200)}</span></div>${chartSvg(c)}` : `<div class="sc-wait">${c === false ? "No price history saved for this stock yet" : "Loading chart…"}</div>`}
+      ${c ? `<div class="sc-ma">${mas.map(k => `<span class="m${k}">${k} DMA · ${fin(r[`sma${k}`]) ? inr(r[`sma${k}`]) : "not enough days"}</span>`).join("")}</div>${chartSvg(c, mas)}` : `<div class="sc-wait">${c === false ? "No price history saved for this stock yet" : "Loading chart…"}</div>`}
       ${r.ipo ? `<div class="sc-foot">${esc(ipoTxt(r))}</div>` : ""}</article>`;
   }
-  const maTicks = r => [10, 50, 220].map(k => `<span class="sc-tk ${r.above[k] === true ? "y" : r.above[k] === false ? "n" : "q"}" title="${r.above[k] === null ? `not enough history for the ${k}-day average` : `${r.above[k] ? "above" : "below"} the ${k}-day average (${inr(r[`sma${k}`])})`}">${k}</span>`).join("");
+  const maTicks = r => [10, 50, 220].map(k => `<span class="sc-tk ${r.above[k] === true ? "y" : r.above[k] === false ? "n" : "q"}" title="${r.above[k] === null ? `not enough history for the ${k} DMA` : `${r.above[k] ? "above" : "below"} the ${k} DMA (${inr(r[`sma${k}`])})`}">${k}</span>`).join("");
   function tableHtml(rows) {
     const ipo = rows.some(r => r.ipo);
-    return `<div class="dk-scroll"><table class="sb-t dk-t sc-t"><thead><tr><th>Stock</th><th class="num">Price</th><th class="num">Today</th><th class="num">From ${d.filter.high === "52w" ? "52-week" : "all-time"} high</th><th class="num">Avg volume</th><th class="num">Volume today</th><th class="num">1 month</th><th class="num">3 months</th><th>Above average</th>${ipo ? "<th>IPO</th>" : ""}</tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.symbol)}</b> ${chartBtn(r)}<br><small>${esc(r.name)}</small></td><td class="num">${inr(r.price)}</td><td class="num ${cls(r.chgPct)}">${pc(r.chgPct, 2)}</td>
+    return `<div class="dk-scroll"><table class="sb-t dk-t sc-t"><thead><tr><th>Stock</th><th class="num">Price</th><th class="num">Today</th><th class="num">From ${d.filter.high === "52w" ? "52-week" : "all-time"} high</th><th class="num">Avg volume</th><th class="num">Volume today</th><th class="num">1 month</th><th class="num">3 months</th><th>Above DMA</th>${ipo ? "<th>IPO</th>" : ""}</tr></thead><tbody>${rows.map(r => `<tr><td><b>${esc(r.symbol)}</b> ${chartBtn(r)}<br><small>${esc(r.name)}</small></td><td class="num">${inr(r.price)}</td><td class="num ${cls(r.chgPct)}">${pc(r.chgPct, 2)}</td>
       <td class="num">${r.belowHigh <= 0.01 ? '<b class="pl-up">at the high</b>' : `−${r.belowHigh.toFixed(1)}%`}<br><small>${inr(d.filter.high === "52w" ? r.high52 : r.ath)}${d.filter.high !== "52w" && r.athDay ? ` · ${day(r.athDay)}` : ""}${d.filter.high !== "52w" && !r.athFull ? " *" : ""}</small></td>
       <td class="num">${vol(r.avgVol)}<br><small>₹${fin(r.avgValCr) ? r.avgValCr.toLocaleString("en-IN", { maximumFractionDigits: 1 }) : "—"} Cr a day</small></td><td class="num">${vol(r.vol)}<br><small class="${r.relVol >= 1.5 ? "pl-up" : ""}">${fin(r.relVol) ? `${r.relVol}× average` : ""}</small></td>
       <td class="num ${cls(r.ret1m)}">${pc(r.ret1m)}</td><td class="num ${cls(r.ret3m)}">${pc(r.ret3m)}</td><td>${maTicks(r)}</td>${ipo ? `<td>${r.ipo ? `${day(r.ipo.day)}<br><small><span class="${cls(r.ipo.sincePct)}">${pc(r.ipo.sincePct)}</span> on ${inr(r.ipo.base)} (${esc(r.ipo.baseKind)})</small>` : ""}</td>` : ""}</tr>`).join("")}</tbody></table></div>`;
@@ -77,7 +79,7 @@
         ${sel("minRelVol", "Volume today", f.minRelVol, [["any", "Any"], ...O.minRelVol.map(v => [v, `${v}× the average or more`])])}
         ${sel("ipoMonths", "Listed (IPO)", f.ipoMonths, [["any", "Any time"], ...O.ipoMonths.map(v => [v, `In the last ${v} months`])])}
         ${sel("sort", "Order by", f.sort, Object.entries(d.sorts))}
-        <fieldset class="sc-above"><legend>Price above its</legend>${O.above.map(k => `<label><input type="checkbox" data-sca="${k}"${f.above.includes(k) ? " checked" : ""}> ${k}-day average</label>`).join("")}<label><input type="checkbox" data-scf="aboveIpo"${f.aboveIpo ? " checked" : ""}> IPO price</label></fieldset>
+        <fieldset class="sc-above"><legend>Price above its</legend>${O.above.map(k => `<label><input type="checkbox" data-sca="${k}"${f.above.includes(k) ? " checked" : ""}> ${k} DMA</label>`).join("")}<label><input type="checkbox" data-scf="aboveIpo"${f.aboveIpo ? " checked" : ""}> IPO price</label></fieldset>
       </div></details>`;
   }
   function render() {

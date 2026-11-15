@@ -1,5 +1,11 @@
 # Equity Watchlist MVP
 
+## v5.77.1: Stock screens: DMA lines, 10 DMA on IPO charts and 220 DMA on the high screens
+- The charts and filters now say **DMA** (day moving average) instead of SMA: "10 DMA", "220 DMA". The numbers are the same simple average of daily closes.
+- **IPO screens** (IPO winners, or any filter on listing age / IPO price) draw the **10 DMA**, with the 20 and 50 DMA.
+- **High screens** (near all-time high, new all-time high) draw the **220 DMA**, with the 20 and 50 DMA, in place of the 200-day line.
+- Any average you tick under "Price above its" is drawn as well. A new listing shows "not enough days" for an average it is too young for.
+
 ## v5.77.0: Stock screens: a Finviz-style screener for NSE stocks, with a page of charts
 A new screen, **🔭 Stock screens** (side menu). It works on NSE's own daily price files, so it covers every stock that trades about ₹2 Cr or more a day (not only your watchlist), plus every new listing.
 

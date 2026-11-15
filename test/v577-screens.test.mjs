@@ -57,7 +57,7 @@ test("the three screens and the filters", () => {
 
 test("small charts, the liquid universe, new listings, issue prices, all-time high from monthly bars", () => {
   const bars = Array.from({ length: 300 }, (_, i) => B(i, 100 + i)), m = miniChart(bars, 126);
-  assert.equal(m.c.length, 126); assert.equal(m.d.length, 126); assert.equal(m.c.at(-1), 399); assert.equal(m.s20.at(-1), 389.5); assert.equal(m.s200.at(-1), 299.5); assert.ok(m.h.every((h, i) => h >= m.c[i] && h >= m.o[i] && m.l[i] <= m.c[i]));
+  assert.equal(m.c.length, 126); assert.equal(m.d.length, 126); assert.equal(m.c.at(-1), 399); assert.equal(m.s20.at(-1), 389.5); assert.equal(m.s200.at(-1), 299.5); assert.equal(m.s10.at(-1), 394.5); assert.equal(m.s220.at(-1), 289.5); assert.equal(m.s220.length, 126); assert.ok(m.h.every((h, i) => h >= m.c[i] && h >= m.o[i] && m.l[i] <= m.c[i]));
   assert.equal(miniChart(bars.slice(0, 30)).s50.at(-1), null);
   const D = ["d1", "d2", "d3", "d4", "d5"], store = { days: D, closes: Object.fromEntries(D.map(d => [d, { BIG: [500, 9e8], MID: [100, 3e7], TINY: [50, 5e6], PENNY: [2, 9e8], ...(d === "d5" ? { NEWONE: [300, 8e8] } : {}) }])) };
   assert.deepEqual(liquidUniverse(store, { minValueCr: 2 }), ["BIG", "MID"], "₹2 Cr a day, priced ₹5+, seen on most days");

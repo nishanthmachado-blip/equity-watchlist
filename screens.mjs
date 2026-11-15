@@ -70,8 +70,8 @@ export function screenRow(symbol, st, { name = null, ath = null, listing = null,
 // ---- filters -------------------------------------------------------------------------------------------------------
 export const PRESETS = Object.freeze({
   near: { label: "Near all-time high + heavy volume", icon: "🚀", hint: "0–10% below the all-time high, average volume over 20 lakh shares a day", f: { high: "ath", below: 10, minAvgVol: 2000000, sort: "belowAth" } },
-  ipo: { label: "IPO winners", icon: "🆕", hint: "Listed in the last 18 months, above the IPO price and above the 10-day average", f: { ipoMonths: 18, aboveIpo: true, above: [10], sort: "ipoSince" } },
-  breakout: { label: "New all-time high, above 220-DMA", icon: "🏔", hint: "Made a new all-time high in the last 5 sessions and trades above the 220-day average", f: { high: "ath", newHighDays: 5, above: [220], sort: "relVol" } }
+  ipo: { label: "IPO winners", icon: "🆕", hint: "Listed in the last 18 months, above the IPO price and above the 10 DMA (10-day moving average)", f: { ipoMonths: 18, aboveIpo: true, above: [10], sort: "ipoSince" } },
+  breakout: { label: "New all-time high, above 220-DMA", icon: "🏔", hint: "Made a new all-time high in the last 5 sessions and trades above the 220 DMA (220-day moving average)", f: { high: "ath", newHighDays: 5, above: [220], sort: "relVol" } }
 });
 export const SORTS = { belowAth: ["Closest to the high", r => r.belowHigh, 1], relVol: ["Volume surge today", r => r.relVol, -1], avgVal: ["Most traded (₹)", r => r.avgValCr, -1], chg: ["Today's change", r => r.chgPct, -1], ret1m: ["1-month return", r => r.ret1m, -1], ret3m: ["3-month return", r => r.ret3m, -1], ipoSince: ["Gain over IPO price", r => r.ipo?.sincePct, -1], ipoNew: ["Newest listing", r => (r.ipo ? -Date.parse(r.ipo.day) : null), 1], symbol: ["Name", r => r.symbol, 1] };
 const BELOW = [3, 5, 10, 15, 20, 30], VOLS = [100000, 500000, 1000000, 2000000, 5000000], VALS = [1, 5, 10, 25, 50, 100], RELS = [1.5, 2, 3], HIGHDAYS = [1, 5, 10, 20], IPOM = [3, 6, 12, 18];
@@ -107,12 +107,12 @@ export function applyScreen(rows = [], f = {}) {
 }
 
 // ---- small charts (Finviz-style grid) ------------------------------------------------------------------------------
-// The last n sessions as compact arrays, with the 20 / 50 / 200-day averages worked out on the whole history.
+// The last n sessions as compact arrays, with the 10 / 20 / 50 / 200 / 220-day moving averages (DMA) worked out on the whole history.
 export function miniChart(bars = [], n = 126) {
   const b = bars.filter(x => x && fin(x.c) && x.c > 0), from = Math.max(0, b.length - n), c = b.map(x => x.c);
   const smaAt = (k, i) => { if (i + 1 < k) return null; let s = 0; for (let j = i - k + 1; j <= i; j++) s += c[j]; return r2(s / k); };
-  const out = { d: [], o: [], h: [], l: [], c: [], v: [], s20: [], s50: [], s200: [] };
-  for (let i = from; i < b.length; i++) { const x = b[i], o = fin(x.o) && x.o > 0 ? x.o : i ? c[i - 1] : x.c; out.d.push(dayOfT(x.t)); out.o.push(r2(o)); out.h.push(r2(Math.max(fin(x.h) ? x.h : x.c, o, x.c))); out.l.push(r2(Math.min(fin(x.l) && x.l > 0 ? x.l : x.c, o, x.c))); out.c.push(r2(x.c)); out.v.push(fin(x.v) ? x.v : 0); out.s20.push(smaAt(20, i)); out.s50.push(smaAt(50, i)); out.s200.push(smaAt(200, i)); }
+  const out = { d: [], o: [], h: [], l: [], c: [], v: [], s10: [], s20: [], s50: [], s200: [], s220: [] };
+  for (let i = from; i < b.length; i++) { const x = b[i], o = fin(x.o) && x.o > 0 ? x.o : i ? c[i - 1] : x.c; out.d.push(dayOfT(x.t)); out.o.push(r2(o)); out.h.push(r2(Math.max(fin(x.h) ? x.h : x.c, o, x.c))); out.l.push(r2(Math.min(fin(x.l) && x.l > 0 ? x.l : x.c, o, x.c))); out.c.push(r2(x.c)); out.v.push(fin(x.v) ? x.v : 0); for (const k of MAS) out[`s${k}`].push(smaAt(k, i)); }
   return out;
 }
 
