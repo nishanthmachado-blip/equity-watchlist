@@ -427,3 +427,19 @@ html.sc-noscroll{overflow:hidden}
 .sc-full-chart{flex:1;min-height:0;background:var(--card,#fff);border:1px solid var(--line);border-radius:12px;padding:8px;display:flex}.sc-full-chart .sc-wait{flex:1}
 @media (max-width:699px){.sc-full{padding:8px 8px calc(8px + env(safe-area-inset-bottom))}.sc-full-name b{font-size:18px}.sc-full-btns{margin-left:0;width:100%}}
 .sc-svg.big.tall .ax,.sc-svg.big.tall .ipot,.sc-svg.big.tall .tagt{font-size:10px}.sc-svg.big.tall .ma{stroke-width:1.3}
+
+/* Sector performance (sectors.js) */
+.sec-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:8px 0}
+.sec-chip{flex-direction:row;padding:6px 14px;min-height:34px;border-radius:999px;font-weight:700}.sec-chip.on{background:#1f2a5c;color:#fff;border-color:#1f2a5c;box-shadow:none}
+[data-theme="dark"] .sec-chip.on{background:#3b4fb8;border-color:#3b4fb8}
+.sec-from,.sec-grp{display:inline-flex;align-items:center;gap:6px;margin-left:6px}.sec-from input{width:auto}.sec-from.on input{border-color:#2f5bea;box-shadow:0 0 0 2px rgba(47,91,234,.25)}.sec-grp{margin-left:auto}
+.sec-act{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0}.sec-act label{display:inline-flex;align-items:center;gap:6px}.sec-act select{width:auto}
+.sec-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:8px 0}.sec-head b{font-size:18px}
+table.sec-t{min-width:980px!important}.sec-t td,.sec-t th{white-space:nowrap}.sec-t td small{color:var(--muted,#6b7a90)}
+.sec-t th.sec-sort button{background:none;border:0;padding:0;font:inherit;color:inherit;cursor:pointer;min-height:24px}.sec-t th.sec-sort.on button{text-decoration:underline}
+.sec-t td.sec-cur{font-weight:700;outline:2px solid rgba(47,91,234,.35);outline-offset:-2px}
+.sec-t .sec-ck{width:30px;text-align:center}.sec-t .sec-ck input{width:18px;height:18px;margin:0}
+.secp-row{cursor:pointer}.secp-row:hover td,.secp-row:focus-visible td{filter:brightness(.96)}.secp-row:focus-visible{outline:2px solid #2f5bea}
+.sec-bench td{border-top:2px solid var(--line);border-bottom:2px solid var(--line);font-style:italic}
+.sec-help{margin:14px 0 4px;border:1px dashed var(--line);border-radius:10px;padding:8px 12px}.sec-help summary{cursor:pointer;font-weight:700;min-height:28px}.sec-help ol{margin:6px 0;padding-left:20px}
+@media (max-width:699px){.sec-grp{margin-left:0}.sec-from{margin-left:0}}

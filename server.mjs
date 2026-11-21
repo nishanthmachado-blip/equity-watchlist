@@ -46,7 +46,8 @@ import { peopleOf, settleUp, sanitizeSettlement, DEFAULT_MODES, CATEGORIES as EX
 import { parseMfapi, seriesStats, barsToSeries, reviewFunds, fundIdeas, diffFundAlerts, portfolioChurn } from "./mfreview.mjs";
 import { sanitizeThemePlan, parseThemePaste, themePlanView, diffThemeAlerts, themeDefaults, THEME_ICONS } from "./themeplan.mjs";
 import { backtestBars, summarize, perStock, sanitizeBacktest, BACKTEST_SETUPS, BACKTEST_EXITS, backtestAll, compareSetups, indexUpDays, entryTags } from "./backtest.mjs";
-import { barStats, screenRow, sanitizeScreen, applyScreen, miniChart, liquidUniverse, newListings, parsePastIssues, athFromBars, splitAdjust, adjFactor, PRESETS as SCREEN_PRESETS, SORTS as SCREEN_SORTS, OPTIONS as SCREEN_OPTIONS, INDEXES as SCREEN_INDEXES } from "./screens.mjs";
+import { dayOfT, barStats, screenRow, sanitizeScreen, applyScreen, miniChart, liquidUniverse, newListings, parsePastIssues, athFromBars, splitAdjust, adjFactor, PRESETS as SCREEN_PRESETS, SORTS as SCREEN_SORTS, OPTIONS as SCREEN_OPTIONS, INDEXES as SCREEN_INDEXES } from "./screens.mjs";
+import { classifyIndex, idxKey, perf as sectorPerf, relStrength, addIndexDay, indexSeries, trimIndexStore, sortRows as sortSectorRows, tvWatchlist, PERIODS as SECTOR_PERIODS, SORT_KEYS as SECTOR_SORTS } from "./sectors.mjs";
 import { marketRegime, openRisk, checkTrade, edgeReport, sanitizeDesk, DESK_DEFAULTS } from "./tradedesk.mjs";
 import { sanitizeTrail, applyTrail, trailChanges, TRAIL_RULES } from "./trailstop.mjs";
 import { PROFILES, STYLES, buildModel, assetMix } from "./model.mjs";
@@ -2681,6 +2682,7 @@ async function eodUniverse() {
   });
   for (const x of SEED_STOCKS) set.add(x.symbol);
   { const ss = await screensState().catch(() => null); for (const x of ss?.universe || []) set.add(x); for (const x of Object.keys(ss?.listings || {})) set.add(x); } // the Screens page's stocks
+  { const sx = await sectorStore().catch(() => null); for (const x of sx?.wanted || []) set.add(x); } // sector stocks that had no saved history
   return set;
 }
 // One trading day → bars for the tracked symbols (returned, so a backfill can batch the writes)
@@ -2691,7 +2693,7 @@ async function eodFetchDay(day, universe) {
   for (const r of bhav.rows) if (universe.has(r.symbol)) bars.set(r.symbol, { t, o: r.open ?? null, c: r.close, h: r.high ?? r.close, l: r.low ?? r.close, v: r.volume ?? null, p: r.prev ?? null });
   const idxBars = new Map();
   for (const r of idx?.rows || []) { const k = INDEX_KEYS[String(r.name).toUpperCase()]; if (k) idxBars.set(k, { t, c: r.close, pe: r.pe, pb: r.pb, dy: r.dy }); }
-  return { day: bhav.day || day, bars, idxBars, all: bhav.rows };
+  return { day: bhav.day || day, bars, idxBars, all: bhav.rows, idxAll: idx?.rows || [] };
 }
 async function eodIngest(day, universe) {
   const got = await eodFetchDay(day, universe); if (!got) return null;
@@ -2700,7 +2702,8 @@ async function eodIngest(day, universe) {
   // the full day's closes (every listed stock) for quick lookups, and the official close into the live store
   const prevLatest = await readJson(eodLatestFile, { day: "" });
   if (!prevLatest.day || got.day >= prevLatest.day) await writeJson(eodLatestFile, { day: got.day, prices: Object.fromEntries(got.all.map(r => [r.symbol, { c: r.close, p: r.prev, h: r.high, l: r.low, v: r.volume }])) }); // a backfilled older day must not replace it
-  await screensOnDay(got.day, got.all).catch(e => console.error(`[screens] ${e.message}`)); // before the day joins the market store: it compares with the day before
+  await screensOnDay(got.day, got.all).catch(e => console.error(`[screens] ${e.message}`));
+  if (got.idxAll.length) await sectorOnDay(got.day, got.idxAll).catch(e => console.error(`[sectors] ${e.message}`)); // before the day joins the market store: it compares with the day before
   await recordMarketDay(got.day, got.all).catch(() => {});
   eodGen++;
   const asOf = new Date(`${got.day}T10:00:00Z`).toISOString();
@@ -2890,6 +2893,85 @@ async function setIpoPrice(body) {
   const cur = await ipoIssues(); cur.manual ||= {}; if (price === null) delete cur.manual[sym]; else cur.manual[sym] = Math.round(price * 100) / 100;
   await writeJson(ipoFile, cur); scrRowsMemo = null;
   return (await screenRows()).find(r => r.symbol === sym) || null;
+}
+
+// ---- Sector performance (sectors.mjs): every NSE sector / theme index and its stocks over 1 day … 1 year ----
+// Index closes come from NSE's daily ind_close_all files (one small file a day: ~13 months read once in the background,
+// then the evening ingest adds each day). Stock returns come from the saved daily bars (the Stock screens history).
+const sectorFile = path.join(DATA_DIR, "sector-index.json"), SECTOR_DAYS = () => Number(process.env.SECTOR_DAYS) || 290;
+let secMem = null; const secJob = { running: false, done: 0, total: 0, error: null, at: 0 };
+async function sectorStore() { if (!secMem) { secMem = await readJson(sectorFile, { days: [], names: {}, missing: [], wanted: [] }); secMem.missing ||= []; secMem.wanted ||= []; } return secMem; }
+const saveSectors = () => writeJson(sectorFile, secMem);
+async function sectorOnDay(day, rows) { const st = await sectorStore(); addIndexDay(st, day, rows); trimIndexStore(st); await saveSectors(); }
+async function runSectorBuild() {
+  if (secJob.running) return secJob; Object.assign(secJob, { running: true, error: null, at: Date.now(), done: 0, total: 0 });
+  try {
+    const st = await sectorStore(), now = new Date(Date.now() + 5.5 * 3600e3), today = now.toISOString().slice(0, 10), afterPublish = now.getUTCHours() * 60 + now.getUTCMinutes() >= 18 * 60 + 10;
+    const have = new Set([...st.days, ...st.missing]), todo = weekdaysBack(today, SECTOR_DAYS()).reverse().filter(d => !have.has(d) && (d < today || afterPublish));
+    secJob.total = todo.length; let n = 0;
+    for (const day of todo) {
+      const got = await fetchIndexCloses(day);
+      if (got?.rows?.length) addIndexDay(st, got.day || day, got.rows); else if (day < today) st.missing.push(day); // a holiday: not asked again
+      secJob.done++; if (++n % 20 === 0) await saveSectors();
+      await new Promise(r => setTimeout(r, SCREENS_GAP()));
+    }
+    st.missing = st.missing.slice(-120); trimIndexStore(st); await saveSectors();
+  } catch (e) { secJob.error = e.rateLimited ? "NSE's file server is rate-limiting; the rest is read when you open this page later." : e.message; if (secMem) await saveSectors().catch(() => {}); }
+  finally { secJob.running = false; secJob.at = Date.now(); }
+  return secJob;
+}
+const SECTOR_GROUPS = { sectors: ["benchmark", "sector", "theme"], broad: ["benchmark", "broad"], all: ["benchmark", "sector", "theme", "broad", "strategy"] };
+function sectorQuery(q) {
+  const period = Object.keys(SECTOR_PERIODS).includes(q.period) || q.period === "custom" ? q.period : "m3";
+  const from = /^\d{4}-\d{2}-\d{2}$/.test(q.from || "") ? q.from : null;
+  return { period: period === "custom" && !from ? "m3" : period, from, group: SECTOR_GROUPS[q.group] ? q.group : "sectors", sort: SECTOR_SORTS.includes(q.sort) ? q.sort : null, dir: q.dir === "asc" ? 1 : -1 };
+}
+// NSE's own name for an index (its live index list), so the list of stocks can be fetched; falls back to the file's name
+async function liveIndexName(e) { const all = await allIndexNames().catch(() => []), k = idxKey(e.name); return all.find(x => idxKey(x.name) === k)?.name || e.name; }
+async function sectorsView(q) {
+  const f = sectorQuery(q), st = await sectorStore(), lists = (await idxStore()).lists;
+  if (process.env.SECTORS_AUTO !== "0" && !process.env.NODE_TEST_CONTEXT && !secJob.running && Date.now() - secJob.at > 10 * 60e3 && st.days.length < SECTOR_DAYS() * 0.9 - st.missing.length) runSectorBuild().catch(() => {});
+  const bench = sectorPerf(indexSeries(st.names.NIFTY50), { from: f.from }), kinds = new Set(SECTOR_GROUPS[f.group]), rows = [];
+  const all = await allIndexNames().catch(() => []), liveKey = new Map(all.map(x => [idxKey(x.name), x.name]));
+  for (const [k, e] of Object.entries(st.names)) {
+    const kind = classifyIndex(e.name); if (!kinds.has(kind)) continue;
+    const p = sectorPerf(indexSeries(e), { from: f.from }); if (!p || Date.parse(st.days.at(-1)) - Date.parse(p.day) > 10 * 864e5) continue; // an index NSE stopped publishing
+    const c = lists[normIndex(liveKey.get(k) || e.name)];
+    rows.push({ key: k, name: e.name, kind, period: f.period, ...p, rs: relStrength(p, bench), pe: e.pe ?? null, pb: e.pb ?? null, dy: e.dy ?? null, stocks: c?.rows?.length ?? null });
+  }
+  sortSectorRows(rows, f.sort || f.period, f.sort ? f.dir : -1);
+  return { filter: f, periods: SECTOR_PERIODS, asOf: st.days.at(-1) || null, firstDay: st.days[0] || null, days: st.days.length, nifty: bench ? { last: bench.last, ret: bench.ret } : null,
+    build: { running: secJob.running, done: secJob.done, total: secJob.total, error: secJob.error }, rows, screensBuilt: !!(await screensState()).built };
+}
+async function sectorStocks(key, q, { wait = true } = {}) {
+  const f = sectorQuery(q), st = await sectorStore(), e = st.names[key]; if (!e) throw Object.assign(new Error("Unknown index."), { status: 404 });
+  const nm = await liveIndexName(e), { cached, pending, error } = wait ? await indexData(nm) : { cached: (await idxStore()).lists[normIndex(nm)] || null, pending: false, error: null };
+  const ip = sectorPerf(indexSeries(e), { from: f.from }), bench = sectorPerf(indexSeries(st.names.NIFTY50), { from: f.from }), rows = [], missing = [];
+  for (const m of cached?.rows || []) {
+    const bars = splitAdjust(await eodBars(m.symbol)), p = bars.length >= 2 ? sectorPerf(bars.map(b => [dayOfT(b.t), b.c]), { from: f.from }) : null;
+    if (!p) { missing.push(m.symbol); continue; }
+    rows.push({ symbol: m.symbol, name: m.name || m.symbol, industry: m.industry || null, weight: m.weight ?? null, period: f.period, ...p, rs: relStrength(p, bench), vsSector: relStrength(p, ip) });
+  }
+  if (missing.length) { const w = new Set(st.wanted); let add = false; for (const x of missing) if (!w.has(x)) { w.add(x); add = true; } if (add) { st.wanted = [...w].slice(-600); await saveSectors(); } } // kept from the next evening on
+  sortSectorRows(rows, f.sort || f.period, f.sort ? f.dir : -1);
+  return { filter: f, index: { key, name: e.name, nseName: nm, kind: classifyIndex(e.name), ...ip, rs: relStrength(ip, bench) }, rows, missing, pending: pending && !cached, error: cached ? null : error, source: cached?.source || null };
+}
+// A TradingView watchlist file: chosen stocks, or the top N of each chosen sector over the chosen period (one section each)
+async function sectorWatchlist(b) {
+  const sections = [], pending = [];
+  if (Array.isArray(b.sections)) for (const s of b.sections.slice(0, 40)) sections.push({ title: String(s.title || ""), symbols: (s.symbols || []).map(x => String(x).toUpperCase()).filter(x => /^[A-Z0-9&-]{1,20}$/.test(x)).slice(0, 500) });
+  if (Array.isArray(b.indexes)) {
+    const top = Math.max(1, Math.min(50, Number(b.top) || 10)), st = await sectorStore();
+    for (const key of b.indexes.slice(0, 40)) {
+      if (!st.names[key]) continue;
+      const v = await sectorStocks(key, { period: b.period, from: b.from });
+      if (!v.rows.length) { pending.push(st.names[key].name); continue; }
+      const f = v.filter, lbl = f.period === "custom" ? `since ${f.from}` : SECTOR_PERIODS[f.period];
+      sections.push({ title: `${v.index.name} top ${Math.min(top, v.rows.length)} (${lbl})`, symbols: v.rows.slice(0, top).map(r => r.symbol) });
+    }
+  }
+  const text = tvWatchlist(sections);
+  return { text, count: text ? text.split(",").filter(x => !x.startsWith("###")).length : 0, sections: sections.length, pending };
 }
 
 // ---- Swing ideas: a daily scan of daily charts (shared cache: prices are public), ranked per account ----
@@ -4461,6 +4543,10 @@ async function appHandler(req, res, url) {
         return reply(res, 200, { ...(await muhuratPage()), notice });
       } catch (e) { return reply(res, 400, { message: e.message }); }
     }
+    if (url.pathname === "/api/sectors" && req.method === "GET") return reply(res, 200, await sectorsView(Object.fromEntries(url.searchParams)));
+    if (url.pathname === "/api/sectors/stocks" && req.method === "GET") { try { return reply(res, 200, await sectorStocks(String(url.searchParams.get("index") || ""), Object.fromEntries(url.searchParams))); } catch (e) { return reply(res, e.status || 400, { message: e.message }); } }
+    if (url.pathname === "/api/sectors/build" && req.method === "POST") { runSectorBuild().catch(() => {}); await new Promise(r => setTimeout(r, 50)); return reply(res, 200, { build: { running: secJob.running, done: secJob.done, total: secJob.total, error: secJob.error } }); }
+    if (url.pathname === "/api/sectors/watchlist" && req.method === "POST") { try { return reply(res, 200, await sectorWatchlist(await readBody(req))); } catch (e) { return reply(res, 400, { message: e.message }); } }
     if (url.pathname === "/api/screens" && req.method === "GET") return reply(res, 200, await screensView(Object.fromEntries(url.searchParams)));
     if (url.pathname === "/api/screens/charts" && req.method === "GET") return reply(res, 200, { charts: await screenCharts(String(url.searchParams.get("symbols") || "").toUpperCase().split(",").filter(Boolean), url.searchParams.get("full") === "1") });
     if (url.pathname === "/api/screens/ipo-price" && req.method === "POST") { try { return reply(res, 200, { row: await setIpoPrice(await readBody(req)) }); } catch (e) { return reply(res, 400, { message: e.message }); } }

@@ -1,5 +1,26 @@
 # Equity Watchlist MVP
 
+## v5.78.0: Sector performance: every NSE sector and its stocks over 1 day … 1 year, and a TradingView watchlist of the leaders
+A new screen, **🧭 Sector performance** (side menu), in the spirit of a broker's "performance table".
+
+**All sectors**
+- Every NSE sector and theme index (Bank, Pharma, IT, Auto, FMCG, Metal, Realty, PSU Bank, Capital Markets, Defence, PSE, Digital, Energy, Tourism… whatever NSE publishes; new indices appear by themselves) with its last value and returns over **1D, 1W, 1M, 3M, 6M and 1Y**, or **since a date** you pick. Nifty 50 sits in the list as the benchmark row.
+- Shaded green / red by the size of the move; rank by any period (the chips) or sort by any column: returns, **vs Nifty 50** (the sector's return minus Nifty's, in points), distance from the 52-week high and low, P/E.
+- **Show**: Sectors & themes (default), Broad market (Nifty 50, Next 50, Midcap 150, Smallcap 250…), or All Nifty indices (with strategy indices such as Alpha 50, Momentum 30).
+
+**A sector's stocks**: click a row. Its constituents (from NSE / niftyindices, the same lists as Smart indices) with price, the same returns, **vs Nifty 50** and **vs the sector**, distance from the 52-week high and low, weight in the index, and 📈 for the chart. Sort by any column.
+
+**TradingView watchlist**
+- In a sector: tick stocks (or **Tick the top 10**) → **⬇ TradingView watchlist** saves a .txt file; **Copy symbols** puts them on the clipboard.
+- On the sector list: tick sectors (or **Tick the top 5**), choose **Top 5 / 10 / 15 / 20 / 30**, and export the leaders of each sector over the chosen period, one TradingView section per sector ("Nifty Pharma top 10 (3 months)").
+- In TradingView: Watchlist panel → list name → **Import list…** → the file. Symbols are written the way TradingView spells NSE tickers (M&M → NSE:M_M, BAJAJ-AUTO → NSE:BAJAJ_AUTO). TradingView has no way for another app to add to your watchlist directly, so the file (or copy-paste) is the route.
+
+**Where the numbers come from**
+- Index values: NSE's daily index-close files. The first time the page opens it reads about 290 of them (one small file every few seconds, about 13 minutes, once; it resumes if NSE throttles); after that the evening update adds each day. Periods are measured from the close on or before the same calendar date (1 month = since the same date last month), as broker tools do.
+- Stock returns: the saved daily prices of the Stock screens history (stocks that trade ₹2 Cr+ a day), adjusted for splits and bonuses. A constituent without saved history is named under the table and is kept from the next evening on.
+
+Files: `sectors.mjs`, `public/sectors.js`; API `/api/sectors`, `/api/sectors/stocks`, `/api/sectors/build`, `/api/sectors/watchlist`; shared data `sector-index.json`. Tests: `test/v578-sectors.test.mjs`.
+
 ## v5.77.3: Stock screens: expand a chart to the full screen, switch DMA lines on and off, IPO price on every chart
 - **Full-screen chart**: click any chart (or its "⛶ Expand" tag). It fills the screen with all the saved history of that stock (about 15 months, or since listing), a finer price scale and bigger volume bars. **← →** (buttons or arrow keys) step through the stocks of the screen without closing, **Esc** or **✕ Close** goes back, **📈 Chart tool** opens the app's own chart for other time frames. On a phone the chart is drawn tall.
 - **DMA lines are switches**: a row of buttons, **10 DMA · 20 DMA · 50 DMA · 200 DMA · 220 DMA**, sits next to Charts / Table and in the full-screen view. IPO screens start with only the **10 DMA**; the high screens start with only the **220 DMA**. Click a button to add or remove a line; your choice is remembered on this device, separately for IPO screens and the others.
