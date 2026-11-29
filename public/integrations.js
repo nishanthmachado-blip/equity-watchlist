@@ -1,6 +1,6 @@
 // Integrations tab: price-source status, Google Finance / Yahoo / Kite comparison, Zerodha Kite (MCP) login + holdings sync,
 // and read-only Angel One / Dhan / Groww holdings sync. Holdings from every broker are shown together.
-// Loaded after app.js; app.js calls window.loadIntegrations() when the tab opens.
+// Loaded on demand the first time the tab opens (LAZY_VIEWS in app.js); app.js calls window.loadIntegrations() after that.
 (() => {
   const $ = s => document.querySelector(s);
   const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -311,4 +311,5 @@
   };
 
   window.loadIntegrations = () => { renderSources(); renderKite(); renderBrokers(); };
+  if ($("#integrationsView") && !$("#integrationsView").hidden) window.loadIntegrations(); // loaded on demand: the tab is already open
 })();

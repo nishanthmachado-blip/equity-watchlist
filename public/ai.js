@@ -156,7 +156,7 @@
           const ev = (blk.match(/^event: (.*)$/m) || [])[1], data = JSON.parse((blk.match(/^data: (.*)$/m) || [])[1] || "{}");
           if (ev === "chat") chatId = data.id;
           else if (ev === "status") setStatus(data.text);
-          else if (ev === "tool") { tools.push(data.symbol || data.name.replace(/_/g, " ")); setStatus(data.name === "stock_detail" ? `Looking at ${data.symbol}…` : data.name === "hold_or_sell" ? `Working out hold vs sell for ${data.symbol}…` : "Checking today's swing setups…"); }
+          else if (ev === "tool") { tools.push(data.symbol || data.name.replace(/_/g, " ")); setStatus(data.name === "stock_detail" ? `Looking at ${data.symbol}…` : data.name === "hold_or_sell" ? `Working out hold vs sell for ${data.symbol}…` : data.name === "chart_read" ? `Reading the chart of ${data.symbol}…` : "Checking today's swing setups…"); }
           else if (ev === "delta") { a.text += data.text; paint(); }
           else if (ev === "error") throw new Error(data.message);
           else if (ev === "done") a.meta = `${tools.length ? `looked at: ${[...new Set(tools)].join(", ")} · ` : ""}${(data.usage.input + data.usage.cacheRead + data.usage.output).toLocaleString("en-IN")} tokens`;

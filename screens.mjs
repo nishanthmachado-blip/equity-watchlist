@@ -4,6 +4,8 @@
 //   Near all-time high + heavy volume   price 0–10% below the all-time high, average volume over 20 lakh shares a day
 //   IPO winners                         listed in the last 18 months, above the IPO price and above the 10-day average
 //   New all-time high, above 220-DMA    made a new all-time high in the last 5 sessions, price above the 220-day average
+//   Leaders in leading sectors          stocks of the 5 best sectors (3 months) beating Nifty 50, near the 52-week high, above 50 & 200 DMA
+//   Momentum breakout                   closed above its 20-day range on 1.5× volume, RSI 60–75, beating Nifty 50 over 3 months
 //
 // Every filter can be changed on the page. Prices are closing prices; nothing here is advice.
 const fin = v => Number.isFinite(v);
@@ -44,9 +46,19 @@ export function barStats(bars = []) {
     avgVol: avgVol === null ? null : Math.round(avgVol), avgValCr: avgVal === null ? null : r2(avgVal / 1e7), relVol: avgVol > 0 && fin(last.v) ? r2(last.v / avgVol) : null,
     histHigh: r2(hi), histHighDay: dayOfT(b[hiI].t), histHighAgo: n - 1 - hiI, high52: r2(high52), high52Ago: yr.length - 1 - h52I, low52: r2(low52),
     first: { open: r2(fin(b[0].o) && b[0].o > 0 ? b[0].o : b[0].c), high: r2(fin(b[0].h) ? b[0].h : b[0].c), close: r2(b[0].c) },
-    ret1m: n > 21 ? r1((last.c / c[n - 22] - 1) * 100) : null, ret3m: n > 63 ? r1((last.c / c[n - 64] - 1) * 100) : null };
+    ret1m: n > 21 ? r1((last.c / c[n - 22] - 1) * 100) : null, ret3m: n > 63 ? r1((last.c / c[n - 64] - 1) * 100) : null, rsi: rsi14(c) };
   for (const k of MAS) out[`sma${k}`] = r2(sma(k));
+  // the 20 sessions before today: how tight the range was and whether today closed above it (a range breakout)
+  if (n >= 22) { const box = b.slice(-21, -1), hi = Math.max(...box.map(x => (fin(x.h) && x.h > 0 ? x.h : x.c))), lo = Math.min(...box.map(x => (fin(x.l) && x.l > 0 ? x.l : x.c)));
+    out.base = { high: r2(hi), low: r2(lo), rangePct: r1((hi / lo - 1) * 100) }; out.brk20 = last.c > hi; }
   return out;
+}
+// Wilder's 14-day RSI on closes (null when there are fewer than 15)
+export function rsi14(c = []) {
+  if (c.length < 15) return null;
+  let g = 0, l = 0; for (let i = 1; i <= 14; i++) { const d = c[i] - c[i - 1]; if (d > 0) g += d; else l -= d; }
+  g /= 14; l /= 14; for (let i = 15; i < c.length; i++) { const d = c[i] - c[i - 1]; g = (g * 13 + Math.max(d, 0)) / 14; l = (l * 13 + Math.max(-d, 0)) / 14; }
+  return l === 0 ? 100 : r1(100 - 100 / (1 + g / l));
 }
 
 // ---- a screener row ------------------------------------------------------------------------------------------------
@@ -57,7 +69,7 @@ export function screenRow(symbol, st, { name = null, ath = null, listing = null,
   const full = !!ath?.ath || !!listing, top = Math.max(st.histHigh, ath?.ath || 0), fromSaved = st.histHigh >= (ath?.ath || 0) * 0.999;
   const row = { symbol, name: name || symbol, sector, day: st.day, price: st.price, chgPct: st.chgPct, vol: st.vol, avgVol: st.avgVol, avgValCr: st.avgValCr, relVol: st.relVol,
     ath: r2(top), athDay: fromSaved ? st.histHighDay : ath?.day || null, athAgo: fromSaved ? st.histHighAgo : null, athFull: full, belowAth: r2((1 - st.price / top) * 100),
-    high52: st.high52, high52Ago: st.high52Ago, low52: st.low52, below52: r2((1 - st.price / st.high52) * 100), ret1m: st.ret1m, ret3m: st.ret3m, days: st.n, above: {} };
+    high52: st.high52, high52Ago: st.high52Ago, low52: st.low52, below52: r2((1 - st.price / st.high52) * 100), ret1m: st.ret1m, ret3m: st.ret3m, rsi: st.rsi ?? null, base: st.base || null, brk20: !!st.brk20, days: st.n, above: {} };
   for (const k of MAS) { row[`sma${k}`] = st[`sma${k}`]; row.above[k] = fin(st[`sma${k}`]) ? st.price > st[`sma${k}`] : null; }
   if (listing) {
     const base = issue?.price > 0 ? issue.price : listing.open, t = today || st.day;
@@ -71,9 +83,12 @@ export function screenRow(symbol, st, { name = null, ath = null, listing = null,
 export const PRESETS = Object.freeze({
   near: { label: "Near all-time high + heavy volume", icon: "🚀", hint: "0–10% below the all-time high, average volume over 20 lakh shares a day", f: { high: "ath", below: 10, minAvgVol: 2000000, sort: "belowAth" } },
   ipo: { label: "IPO winners", icon: "🆕", hint: "Listed in the last 18 months, above the IPO price and above the 10 DMA (10-day moving average)", f: { ipoMonths: 18, aboveIpo: true, above: [10], sort: "ipoSince" } },
-  breakout: { label: "New all-time high, above 220-DMA", icon: "🏔", hint: "Made a new all-time high in the last 5 sessions and trades above the 220 DMA (220-day moving average)", f: { high: "ath", newHighDays: 5, above: [220], sort: "relVol" } }
+  breakout: { label: "New all-time high, above 220-DMA", icon: "🏔", hint: "Made a new all-time high in the last 5 sessions and trades above the 220 DMA (220-day moving average)", f: { high: "ath", newHighDays: 5, above: [220], sort: "relVol" } },
+  leaders: { label: "Leaders in leading sectors", icon: "👑", hint: "Stocks of the 5 best NSE sectors over 3 months that beat Nifty 50 over 3 months, are within 15% of the 52-week high and above the 50 and 200 DMA", f: { high: "52w", below: 15, above: [50, 200], leaders: true, beatNifty: true, sort: "ret3m" } },
+  momentum: { label: "Momentum breakout", icon: "⚡", hint: "Closed above its 20-day range today on at least 1.5× the usual volume, RSI between 60 and 75 (strong, not stretched), above the 50 DMA and beating Nifty 50 over 3 months", f: { high: "52w", brk20: true, minRelVol: 1.5, rsi: "60-75", above: [50], beatNifty: true, sort: "relVol" } }
 });
-export const SORTS = { belowAth: ["Closest to the high", r => r.belowHigh, 1], relVol: ["Volume surge today", r => r.relVol, -1], avgVal: ["Most traded (₹)", r => r.avgValCr, -1], chg: ["Today's change", r => r.chgPct, -1], ret1m: ["1-month return", r => r.ret1m, -1], ret3m: ["3-month return", r => r.ret3m, -1], ipoSince: ["Gain over IPO price", r => r.ipo?.sincePct, -1], ipoNew: ["Newest listing", r => (r.ipo ? -Date.parse(r.ipo.day) : null), 1], symbol: ["Name", r => r.symbol, 1] };
+export const SORTS = { belowAth: ["Closest to the high", r => r.belowHigh, 1], relVol: ["Volume surge today", r => r.relVol, -1], avgVal: ["Most traded (₹)", r => r.avgValCr, -1], chg: ["Today's change", r => r.chgPct, -1], ret1m: ["1-month return", r => r.ret1m, -1], ret3m: ["3-month return", r => r.ret3m, -1], ipoSince: ["Gain over IPO price", r => r.ipo?.sincePct, -1], ipoNew: ["Newest listing", r => (r.ipo ? -Date.parse(r.ipo.day) : null), 1], rs3m: ["Beat Nifty by most (3 months)", r => r.rs3m, -1], rsi: ["RSI (highest)", r => r.rsi, -1], symbol: ["Name", r => r.symbol, 1] };
+export const RSI_BANDS = { "50-70": [50, 70], "60-75": [60, 75], "70-100": [70, 100], "0-30": [0, 30] };
 const BELOW = [3, 5, 10, 15, 20, 30], VOLS = [100000, 500000, 1000000, 2000000, 5000000], VALS = [1, 5, 10, 25, 50, 100], RELS = [1.5, 2, 3], HIGHDAYS = [1, 5, 10, 20], IPOM = [3, 6, 12, 18];
 // Index filter: key → [label on the page, NSE's index name]
 export const INDEXES = Object.freeze({ nifty50: ["Nifty 50", "NIFTY 50"], next50: ["Nifty Next 50", "NIFTY NEXT 50"], nifty100: ["Nifty 100", "NIFTY 100"], nifty200: ["Nifty 200", "NIFTY 200"], midcap150: ["Nifty Midcap 150", "NIFTY MIDCAP 150"], smallcap250: ["Nifty Smallcap 250", "NIFTY SMALLCAP 250"], nifty500: ["Nifty 500", "NIFTY 500"] });
@@ -86,13 +101,21 @@ export function sanitizeScreen(q = {}) {
     aboveIpo: has("aboveIpo") ? q.aboveIpo === "1" || q.aboveIpo === true : !!base.aboveIpo,
     above: has("above") ? [...new Set(String(q.above).split(",").map(Number).filter(v => MAS.includes(v)))] : [...(base.above || [])],
     minPrice: has("minPrice") && Number(q.minPrice) > 0 ? Math.min(100000, Number(q.minPrice)) : null,
+    leaders: has("leaders") ? q.leaders === "1" || q.leaders === true : !!base.leaders, beatNifty: has("beatNifty") ? q.beatNifty === "1" || q.beatNifty === true : !!base.beatNifty,
+    brk20: has("brk20") ? q.brk20 === "1" || q.brk20 === true : !!base.brk20, rsi: has("rsi") ? (RSI_BANDS[q.rsi] ? q.rsi : null) : base.rsi || null,
     sort: SORTS[q.sort] ? q.sort : base.sort || "belowAth" };
   return f;
 }
 // members: the Set of symbols in the chosen index (when one is chosen and its list is known)
-export function applyScreen(rows = [], f = {}, { members = null } = {}) {
+// leaders: Map symbol → leading sector name (the 5 best sectors' stocks); nifty3m: Nifty 50's 3-month return
+export function applyScreen(rows = [], f = {}, { members = null, leaders = null, nifty3m = null } = {}) {
   const out = rows.filter(r => {
     if (members && !members.has(r.symbol)) return false;
+    if (f.leaders) { const sec = leaders?.get(r.symbol); if (!sec) return false; r.leadSector = sec; }
+    if (f.beatNifty && !(fin(r.ret3m) && fin(nifty3m) && r.ret3m > nifty3m)) return false;
+    if (fin(nifty3m) && fin(r.ret3m)) r.rs3m = r1(r.ret3m - nifty3m);
+    if (f.brk20 && !r.brk20) return false;
+    if (f.rsi) { const [a, z] = RSI_BANDS[f.rsi] || [0, 100]; if (!(fin(r.rsi) && r.rsi >= a && r.rsi <= z)) return false; }
     const below = f.high === "52w" ? r.below52 : r.belowAth; r.belowHigh = below;
     if (fin(f.below) && !(below <= f.below)) return false;
     if (fin(f.minAvgVol) && !(r.avgVol >= f.minAvgVol)) return false;
@@ -118,6 +141,27 @@ export function miniChart(bars = [], n = 126) {
   const out = { d: [], o: [], h: [], l: [], c: [], v: [], s10: [], s20: [], s50: [], s200: [], s220: [] };
   for (let i = from; i < b.length; i++) { const x = b[i], o = fin(x.o) && x.o > 0 ? x.o : i ? c[i - 1] : x.c; out.d.push(dayOfT(x.t)); out.o.push(r2(o)); out.h.push(r2(Math.max(fin(x.h) ? x.h : x.c, o, x.c))); out.l.push(r2(Math.min(fin(x.l) && x.l > 0 ? x.l : x.c, o, x.c))); out.c.push(r2(x.c)); out.v.push(fin(x.v) ? x.v : 0); for (const k of MAS) out[`s${k}`].push(smaAt(k, i)); }
   return out;
+}
+
+// ---- what a chart shows, as numbers (for Ask AI's chart read) ---------------------------------------------------------
+// Swing highs / lows (a bar higher / lower than the 5 on each side) near today's price, clustered within 1.5%, become
+// resistance above and support below; plus the 20-day box, distance from the moving averages and the volume pattern.
+// Facts only: the AI describes them, the app does not turn them into a buy or sell call.
+export function chartFacts(bars = [], { nifty = null } = {}) {
+  const b = bars.filter(x => x && fin(x.c) && x.c > 0); if (b.length < 30) return null;
+  const st = barStats(b), n = b.length, last = b[n - 1], H = x => (fin(x.h) && x.h > 0 ? x.h : x.c), L = x => (fin(x.l) && x.l > 0 ? x.l : x.c);
+  const win = b.slice(-260), piv = [];
+  for (let i = 5; i < win.length - 2; i++) { const s = win.slice(i - 5, i + 6); if (H(win[i]) >= Math.max(...s.map(H))) piv.push({ p: H(win[i]), t: win[i].t, kind: "high" }); if (L(win[i]) <= Math.min(...s.map(L))) piv.push({ p: L(win[i]), t: win[i].t, kind: "low" }); }
+  const zones = []; for (const x of piv.sort((a, c) => a.p - c.p)) { const z = zones.at(-1); if (z && x.p <= z.hi * 1.015) { z.hi = Math.max(z.hi, x.p); z.touches++; z.last = Math.max(z.last, x.t); } else zones.push({ lo: x.p, hi: x.p, touches: 1, last: x.t }); }
+  const lvl = z => ({ price: r2((z.lo + z.hi) / 2), touches: z.touches, lastTouched: dayOfT(z.last), pctAway: r1(((z.lo + z.hi) / 2 / last.c - 1) * 100) });
+  const resistance = zones.filter(z => z.lo > last.c * 1.005).slice(0, 3).map(lvl), support = zones.filter(z => z.hi < last.c * 0.995).slice(-3).reverse().map(lvl);
+  const dist = k => (fin(st[`sma${k}`]) ? r1((last.c / st[`sma${k}`] - 1) * 100) : null), up = b.slice(-20), vUp = mean(up.filter((x, i) => i && x.c > up[i - 1].c && fin(x.v)).map(x => x.v)), vDn = mean(up.filter((x, i) => i && x.c < up[i - 1].c && fin(x.v)).map(x => x.v));
+  const runUp = (() => { let i = n - 1; while (i > 0 && b[i].c >= b[i - 1].c) i--; return { days: n - 1 - i, pct: r1((last.c / b[i].c - 1) * 100) }; })();
+  const ext = dist(20), stretched = fin(ext) && fin(st.rsi) ? (ext > 12 || st.rsi > 78 ? "stretched" : ext > 6 || st.rsi > 70 ? "somewhat extended" : "close to its averages") : null;
+  return { day: st.day, price: st.price, changePct: st.chgPct, volume: st.vol, avgVolume20: st.avgVol, relVolume: st.relVol, rsi14: st.rsi,
+    dma: Object.fromEntries(MAS.map(k => [k, { value: st[`sma${k}`], pctAway: dist(k) }])), box20: st.base ? { ...st.base, closedAbove: !!st.brk20 } : null,
+    high52: st.high52, high52Ago: st.high52Ago, low52: st.low52, below52Pct: r1((1 - st.price / st.high52) * 100), ret1m: st.ret1m, ret3m: st.ret3m,
+    vsNifty3m: fin(nifty) && fin(st.ret3m) ? r1(st.ret3m - nifty) : null, upDayVolVsDownDay: vUp > 0 && vDn > 0 ? r2(vUp / vDn) : null, upStreak: runUp, stretch: stretched, resistance, support };
 }
 
 // ---- which stocks to keep a history for ----------------------------------------------------------------------------

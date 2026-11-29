@@ -14,8 +14,9 @@ const evLine = e => `${e.kind === "results" || e.kind === "board-dividend" ? "�
 const cr = v => (v >= 100 ? `₹${Math.round(v).toLocaleString("en-IN")} Cr` : `₹${Math.round(v * 10) / 10} Cr`);
 const rp = v => `₹${(Math.round(v * 100) / 100).toLocaleString("en-IN")}`;
 const zl = z => `${z.status === "Below zone" ? "below" : "in"} its buy zone ₹${Math.round(z.zoneLow).toLocaleString("en-IN")}–${Math.round(z.zoneHigh).toLocaleString("en-IN")} at ${rp(z.price)}`;
-export function briefSections({ swing = null, events = [], rules = 0, zones = [], moves = [], orders = [], trails = [], themes = [], funds = [] } = {}) {
-  const S = [], P = swing?.positions || [], W = swing?.watch || [], sec = (key, icon, title, items) => { if (items.length) S.push({ key, icon, title, items }); };
+// pre / post: ready-made sections (setups.mjs marketSection / harvestSection) shown first / last
+export function briefSections({ swing = null, events = [], rules = 0, zones = [], moves = [], orders = [], trails = [], themes = [], funds = [], pre = [], post = [] } = {}) {
+  const S = [...pre], P = swing?.positions || [], W = swing?.watch || [], sec = (key, icon, title, items) => { if (items.length) S.push({ key, icon, title, items }); };
   sec("profit", "🎯", "Book profit", P.filter(p => p.status === "take-profit").map(p => ({ symbol: p.symbol, text: `${p.name || p.symbol}${p.sellNow ? `: sell ${p.sellNow} of ${p.qty}` : ""} (T${p.hitLevel || 1} reached)` })));
   sec("stop", "🛑", "At / near your stop-loss", P.filter(p => p.status === "stop-hit" || p.status === "near-stop").map(p => ({ symbol: p.symbol, text: `${p.name || p.symbol}: ${rp(p.price)} vs stop ${rp(p.stopLoss)}${p.status === "stop-hit" ? " (hit)" : ""}` })));
   sec("trail", "🪜", "Trailing stops raised", trails.map(t => ({ symbol: t.symbol, text: `${t.name || t.symbol}: stop ${t.from ? `${rp(t.from)} → ` : "set at "}${rp(t.to)}` })));
@@ -27,10 +28,12 @@ export function briefSections({ swing = null, events = [], rules = 0, zones = []
   sec("moves", "⚡", "Big moves in your holdings (last session)", [...moves].sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct)).slice(0, 6).map(m => ({ symbol: m.symbol, text: `${m.company || m.symbol} ${pc(m.pct)}` })));
   sec("orders", "🏗", "Order wins for your stocks", orders.slice(0, 6).map(o => ({ symbol: o.symbol, text: `${o.name || o.symbol}${o.valueCr ? `: ${cr(o.valueCr)}` : ""}${o.held ? " (you hold it)" : ""} · ${String(o.text || "").slice(0, 110)}` })));
   sec("events", "📅", "This week", events.filter(e => e.days >= 0 && e.days <= 7).slice(0, 8).map(e => ({ symbol: e.symbol, text: evLine(e).replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">") })));
+  S.push(...post);
   return { sections: S, rules, quiet: !S.length };
 }
-export function morningDigest({ day, swing, events = [], rules = 0, appUrl = "", zones = [], moves = [], orders = [], trails = [], themes = [], funds = [] }) {
+export function morningDigest({ day, swing, events = [], rules = 0, appUrl = "", zones = [], moves = [], orders = [], trails = [], themes = [], funds = [], pre = [], post = [] }) {
   const L = [`☀️ <b>Good morning: ${fmt(day)}</b>`];
+  for (const x of pre) { L.push("", `${x.icon} <b>${he(x.title)}</b>`); for (const it of x.items) L.push(`• ${he(it.text)}`); }
   const P = swing?.positions || [], W = swing?.watch || [];
   const by = s => P.filter(p => p.status === s);
   const tp = by("take-profit"), stop = P.filter(p => p.status === "stop-hit" || p.status === "near-stop"), dep = [...by("deploy"), ...W.filter(w => w.status === "deploy")];
@@ -41,7 +44,7 @@ export function morningDigest({ day, swing, events = [], rules = 0, appUrl = "",
   for (const p of P) if (p.events?.tone === "warn" || p.events?.tone === "bad" || /wait for the dividend/i.test(p.events?.headline || "")) L.push(`📅 ${he(p.symbol)}: ${he(p.events.headline)}`);
   const soon = events.filter(e => e.days >= 0 && e.days <= 7);
   if (soon.length) { L.push("", "<b>This week</b>"); for (const e of soon.slice(0, 10)) L.push(evLine(e)); if (soon.length > 10) L.push(`…and ${soon.length - 10} more`); }
-  const extra = briefSections({ zones, moves, orders, trails, themes, funds }).sections;
+  const extra = briefSections({ zones, moves, orders, trails, themes, funds, post }).sections;
   for (const x of extra) { L.push("", `${x.icon} <b>${he(x.title)}</b>`); for (const it of x.items) L.push(`• ${he(it.text)}`); }
   if (rules) L.push("", `🔔 ${rules} price alert${rules === 1 ? "" : "s"} armed.`);
   if (L.length === 1) L.push("Nothing needs you today.");

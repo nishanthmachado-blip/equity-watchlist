@@ -443,3 +443,50 @@ table.sec-t{min-width:980px!important}.sec-t td,.sec-t th{white-space:nowrap}.se
 .sec-bench td{border-top:2px solid var(--line);border-bottom:2px solid var(--line);font-style:italic}
 .sec-help{margin:14px 0 4px;border:1px dashed var(--line);border-radius:10px;padding:8px 12px}.sec-help summary{cursor:pointer;font-weight:700;min-height:28px}.sec-help ol{margin:6px 0;padding-left:20px}
 @media (max-width:699px){.sec-grp{margin-left:0}.sec-from{margin-left:0}}
+/* screens: RSI / vs Nifty / leading sector line, Ask AI chart read, TradingView export */
+.sc-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:12px}
+.sc-meta .chip{font-size:11px}.sc-meta .sc-ai{margin-left:auto}
+.sc-full-bar .sc-meta{font-size:12px}
+.sc-tv{display:inline-flex;gap:6px;flex-wrap:wrap}
+/* Mutual funds → Auto-import CAS from e-mail */
+.cm-steps{margin:0 0 12px;padding-left:20px;display:grid;gap:6px;font-size:13px;line-height:1.45}
+.cm-person{display:grid;grid-template-columns:1fr 1.4fr auto;gap:8px;align-items:end;margin-bottom:6px}
+.cm-person:not(:has([data-rm])){grid-template-columns:1fr 1.4fr}
+.cm-acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.cm-log ul{margin:6px 0 0;padding-left:18px;font-size:12.5px;display:grid;gap:4px;max-height:220px;overflow:auto}
+.cm-adv{margin:6px 0 10px}
+@media (max-width:520px){.cm-person,.cm-person:not(:has([data-rm])){grid-template-columns:1fr}}
+/* Account → sign-up & sign-in, sign-in methods, welcome tour (people.js) */
+.pp h4{margin:16px 0 6px}
+.pp-inv{display:grid;grid-template-columns:1.4fr 1fr 1fr auto;gap:8px;align-items:end}
+.pp-link{display:grid;gap:6px;margin:10px 0;padding:10px 12px;border-radius:12px;background:var(--good-bg,#e1f4ec)}
+.pp-link code,.pp-redirect code{word-break:break-all;font-size:12px;padding:6px 8px;border-radius:8px;background:var(--card-bg,#fff);border:1px solid var(--line,#e2e8f0)}
+.pp-link small{color:var(--muted,#64748b)}
+.pp-list{list-style:none;margin:6px 0;padding:0;display:grid;gap:6px}
+.pp-list li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 10px;padding:8px 10px;border:1px solid var(--line,#e2e8f0);border-radius:10px;font-size:13px}
+.pp-list li>span:last-child:not(:first-child){display:flex;gap:6px}
+.pp-prov{border:1px solid var(--line,#e2e8f0);border-radius:12px;padding:8px 12px;margin:8px 0}
+.pp-prov summary{cursor:pointer;display:flex;gap:8px;align-items:center;min-height:32px}
+.pp-redirect{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;margin:8px 0;font-size:12.5px}
+.pp-linkbtn{display:inline-flex;align-items:center;margin:6px 6px 0 0;padding:9px 14px;border-radius:10px;border:1px solid var(--line,#e2e8f0);text-decoration:none;color:inherit;font-weight:600;min-height:40px}
+.pp-credit{display:block;margin-top:4px;font-size:11px;color:var(--muted,#64748b)}
+.pp-tour video{width:100%;max-height:62vh;border-radius:12px;background:#0b0e24;display:block}
+.pp-first{margin:12px 0 0;padding-left:20px;display:grid;gap:6px;font-size:13.5px;line-height:1.45}
+@media (max-width:620px){.pp-inv{grid-template-columns:1fr 1fr}.pp-inv button{grid-column:1/-1}.pp-redirect{grid-template-columns:1fr}}
+/* Alerts → Holding alerts (holdalerts.js) */
+.ha-rule{border:1px solid var(--line,#e2e8f0);border-radius:12px;padding:10px 12px;margin:10px 0}
+.ha-rule.off{opacity:.6}
+.ha-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+.ha-head .ha-tog{display:inline-flex;flex:0 0 auto;width:auto;margin:0;padding:0;align-items:center;gap:8px;min-height:32px;cursor:pointer;white-space:nowrap}
+.ha-head .ha-tog input{width:auto;margin:0}
+.ha-sum{flex:1;min-width:200px;font-size:13px}
+.ha-acts{display:flex;gap:6px}
+.ha-rule details{margin-top:6px}
+.ha-rule summary{cursor:pointer;font-size:13px;color:var(--muted,#64748b);min-height:28px;display:flex;align-items:center}
+.ha-t small{font-size:11.5px}
+.ha-accs{border:1px solid var(--line,#e2e8f0);border-radius:12px;padding:6px 12px 10px;margin:10px 0}
+.ha-accs legend{padding:0 6px;font-weight:700;font-size:13px}
+.ha-dim{opacity:.5}
+.ha-auto{margin-top:10px}
+.table-wrap>table.ha-t{min-width:0;width:100%}
+.ha-t th,.ha-t td{padding:8px 10px}

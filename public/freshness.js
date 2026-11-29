@@ -11,7 +11,11 @@
     const gone = dismissed(), list = last.filter(w => !gone.has(w.id));
     bar.hidden = !list.length;
     const ico = { bad: "⛔", warn: "⚠️", info: "ℹ️" };
-    bar.innerHTML = list.map(w => `<div class="fresh-item ${w.level}" data-id="${esc(w.id)}"><span class="fresh-ico" aria-hidden="true">${ico[w.level] || "⚠️"}</span><span class="fresh-text">${esc(w.text)}</span>
+    // phones: one line (the most urgent warning, "+N more" to open the rest) so the page starts on the first screen
+    const phone = matchMedia("(max-width:699px)").matches, folded = phone && list.length > 1 && !bar.classList.contains("open");
+    bar.classList.toggle("fresh-folded", folded);
+    const shown = folded ? [...list].sort((a, b) => ["bad", "warn", "info"].indexOf(a.level) - ["bad", "warn", "info"].indexOf(b.level)).slice(0, 1) : list;
+    bar.innerHTML = (folded ? `<button type="button" class="fresh-more" data-more>+${list.length - 1} more ▾</button>` : "") + shown.map(w => `<div class="fresh-item ${w.level}" data-id="${esc(w.id)}"><span class="fresh-ico" aria-hidden="true">${ico[w.level] || "⚠️"}</span><span class="fresh-text">${esc(w.text)}</span>
       ${w.action ? `<button type="button" class="ghost" data-act="${esc(w.id)}">${esc(w.action.label)}</button>` : ""}<button type="button" class="fresh-x" data-x="${esc(w.id)}" aria-label="Dismiss">&times;</button></div>`).join("");
   }
   async function check() {
@@ -21,6 +25,7 @@
   document.addEventListener("DOMContentLoaded", () => {
     const bar = $("#freshBar"); if (!bar) return;
     bar.addEventListener("click", e => {
+      if (e.target.closest("[data-more]")) { bar.classList.add("open"); render(); return; }
       const x = e.target.closest("[data-x]"); if (x) { dismiss(x.dataset.x); render(); return; }
       const a = e.target.closest("[data-act]"); if (!a) return;
       const w = last.find(v => v.id === a.dataset.act); if (!w) return;

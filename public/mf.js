@@ -79,6 +79,12 @@
     if (!$("#mfView")) return;
     $("#mfImport").onclick = () => importDialog();
     $("#mfAdd").onclick = () => editDialog();
+    $("#mfMail").onclick = () => { // casmail.js (+ screens.css) load on first use
+      const go = () => window.casMailDialog(() => load());
+      if (window.casMailDialog) return go();
+      if (!document.getElementById("screensCss")) { const l = document.createElement("link"); l.id = "screensCss"; l.rel = "stylesheet"; l.href = "screens.css"; document.head.appendChild(l); }
+      const sc = document.createElement("script"); sc.src = "casmail.js"; sc.onload = go; document.body.appendChild(sc);
+    };
     $("#mfRows").addEventListener("click", async e => {
       const b = e.target.closest("[data-act]"), tr = e.target.closest("tr[data-id]"); if (!b || !tr || !tr.dataset.id) return;
       const f = mf.funds.find(x => x.account === "import" && x.id === tr.dataset.id); if (!f) return;

@@ -6,6 +6,8 @@ import zlib from "node:zlib";
 import { EventEmitter } from "node:events";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createAuth, publicUser } from "./auth.mjs";
+import * as sso from "./sso.mjs";
+import { sealText, openText } from "./secrets.mjs";
 import { dfs as fs, initStorage, flushStorage, closeStorage, pingStorage, info as storageInfo, secretsInfo } from "./storage.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -37,7 +39,8 @@ import { ASSET_CATEGORIES, LIABILITY_CATEGORIES, sanitizeItem, withRecurring, bu
 import { TAX_RULES, parseTradebook, mergeTrades, taxView, fyOf, fifo } from "./tax.mjs";
 import { swingBook, sanitizeManualTrade } from "./swingbook.mjs";
 import { pnlView } from "./pnl.mjs";
-import { parseTaxReport, reportTotals } from "./taxreport.mjs";
+import { parseTaxReport, reportTotals, panKey } from "./taxreport.mjs";
+import { openImap, mailParts, looksLikeCas, casSearch } from "./imapmail.mjs";
 import { reconcileSwing, applyBrokerFix, tradeFromBroker } from "./swingrecon.mjs";
 import { reviewHoldings } from "./cleanup.mjs";
 import { BUCKETS, sanitizeBucketPlan, bucketView } from "./buckets.mjs";
@@ -46,7 +49,7 @@ import { peopleOf, settleUp, sanitizeSettlement, DEFAULT_MODES, CATEGORIES as EX
 import { parseMfapi, seriesStats, barsToSeries, reviewFunds, fundIdeas, diffFundAlerts, portfolioChurn } from "./mfreview.mjs";
 import { sanitizeThemePlan, parseThemePaste, themePlanView, diffThemeAlerts, themeDefaults, THEME_ICONS } from "./themeplan.mjs";
 import { backtestBars, summarize, perStock, sanitizeBacktest, BACKTEST_SETUPS, BACKTEST_EXITS, backtestAll, compareSetups, indexUpDays, entryTags } from "./backtest.mjs";
-import { dayOfT, barStats, screenRow, sanitizeScreen, applyScreen, miniChart, liquidUniverse, newListings, parsePastIssues, athFromBars, splitAdjust, adjFactor, PRESETS as SCREEN_PRESETS, SORTS as SCREEN_SORTS, OPTIONS as SCREEN_OPTIONS, INDEXES as SCREEN_INDEXES } from "./screens.mjs";
+import { dayOfT, barStats, screenRow, sanitizeScreen, applyScreen, miniChart, liquidUniverse, newListings, parsePastIssues, athFromBars, splitAdjust, adjFactor, chartFacts, PRESETS as SCREEN_PRESETS, SORTS as SCREEN_SORTS, OPTIONS as SCREEN_OPTIONS, INDEXES as SCREEN_INDEXES } from "./screens.mjs";
 import { classifyIndex, idxKey, perf as sectorPerf, relStrength, addIndexDay, indexSeries, trimIndexStore, sortRows as sortSectorRows, tvWatchlist, PERIODS as SECTOR_PERIODS, SORT_KEYS as SECTOR_SORTS } from "./sectors.mjs";
 import { marketRegime, openRisk, checkTrade, edgeReport, sanitizeDesk, DESK_DEFAULTS } from "./tradedesk.mjs";
 import { sanitizeTrail, applyTrail, trailChanges, TRAIL_RULES } from "./trailstop.mjs";
@@ -61,6 +64,7 @@ import { ledgerView, sanitizeEntry as sanitizeDivEntry, parsePaste as parseDivPa
 import { muhuratView, sanitizePick, sanitizeYear, sanitizeWatch as sanitizeMuhuratWatch, muhuratWatchView, MUHURAT_DATES } from "./muhurat.mjs";
 import { logIdeas, judgeIdea, ideaStats } from "./ideastrack.mjs";
 import { RULE_TYPES, sanitizeRule, describeRule, checkLiveRule, checkEodRule } from "./alertrules.mjs";
+import { sanitizeHoldRule, describeHoldRule, checkHoldAlerts, ruleHoldings, HOLD_DEFAULTS } from "./holdalerts.mjs";
 import { chartEvents, applyDrawingOp } from "./chartmarks.mjs";
 import { createAngelStream } from "./angelstream.mjs";
 import { logoQuery, parseLogoResult, domainOf, commonsPng, imageKind, imageSize, WIKIDATA_SPARQL } from "./logos.mjs";
@@ -85,6 +89,9 @@ import { swingIncome, INCOME_DEFAULTS } from "./swingincome.mjs";
 import { buildSplit, sanitizeInvestPlan, DEFAULT_INVEST_PLAN, investKey } from "./investplan.mjs";
 import { exportRows, toCsvAll, toSheets, parseImport, spendKey } from "./expensesio.mjs";
 import { defaultRate as growthRate, matchContributions, projectLines } from "./bucketgrowth.mjs";
+import { wealthPath, sanitizePath } from "./wealthpath.mjs";
+import { pickBreakouts, setupEvents, marketSection, harvestReminder, harvestEvent, harvestSection, sanitizeSetups } from "./setups.mjs";
+import { actualGrowth as nwActualGrowth } from "./networth.mjs";
 import { decide as nowCall, marketMood, moveOf, playbook } from "./nowcall.mjs";
 import { sanitizeOppPlan, sanitizeDeployment, niftyState, oppView, oppTick } from "./oppfund.mjs";
 import { addMarketDay, movers as marketMovers, indexChanges } from "./movers.mjs";
@@ -181,7 +188,7 @@ const port = Number(process.env.PORT || 4173);
 const PUBLIC_URL = (process.env.PUBLIC_URL || `http://localhost:${port}`).replace(/\/+$/, "");
 const brokerMcpU = perUser(u => createBrokerMcp({ brokers: brokersU.get(), env: envFor(u), file: path.join(userDir(u), "broker-mcp.json"), redirectUri: () => `${PUBLIC_URL}/api/brokers/mcp/callback` }));
 const brokerMcp = brokerMcpU.proxy;
-const types = { ".webmanifest": "application/manifest+json", ".png": "image/png", ".svg": "image/svg+xml", ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8" };
+const types = { ".webmanifest": "application/manifest+json", ".png": "image/png", ".svg": "image/svg+xml", ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".mp4": "video/mp4", ".jpg": "image/jpeg", ".vtt": "text/vtt; charset=utf-8" };
 
 // Fields treated as "research judgement" for the change log. Price/updated/feedStatus/
 // news fields are handled separately (as a once-a-day price point) so a 15-minute
@@ -563,6 +570,23 @@ function queueFill(symbols, limit = 25) {
   };
   fillChain = fillChain.then(run, run); return fillChain;
 }
+// Valuations older than a day for these stocks, fetched again one at a time in the background (the Holdings page's ⟳).
+// Shares fillChain with queueFill so the sources see one request at a time; stops at the first rate limit.
+const revalueBusy = new Set();
+function queueRevalue(symbols, { limit = 40, maxAgeMs = 864e5 } = {}) {
+  const want = new Set(symbols.map(x => String(x).toUpperCase())), uid = currentUser()?.id || "solo";
+  if (revalueBusy.has(uid)) return { queued: 0, busy: true };
+  revalueBusy.add(uid);
+  const run = async () => {
+    try {
+      const [stocks, map] = await Promise.all([readWatchlist(), readFundamentals()]);
+      const due = stocks.filter(st => want.has(symOf(st)) && !(map[symOf(st)]?.asOf && Date.now() - Date.parse(map[symOf(st)].asOf) < maxAgeMs)).slice(0, limit);
+      if (due.length) console.log(`[fundamentals] Refreshing ${due.length} held stock(s) older than a day.`);
+      for (const st of due) { if (job.running) break; try { const [r] = await runFundamentalsFetch([st], true); if (r?.rateLimited) break; } catch { /* next time */ } }
+    } finally { revalueBusy.delete(uid); }
+  };
+  fillChain = fillChain.then(run, run); return { queued: want.size, busy: false };
+}
 // Alerts: compare each stock's verdict with the last check and log buy-zone entries and verdict changes.
 const alertsBusy = new Set();
 async function runAlerts(rows) {
@@ -721,6 +745,26 @@ const readHoldStore = async () => visibleHoldStore(await readJson(U.kiteHoldings
 function kiteAccountsSummary(store) { return Object.entries(store.accounts || {}).filter(([id]) => !(store.hiddenEq || []).includes(id)).map(([userId, a]) => ({ userId, broker: brokerOf(a), brokerName: BROKER_LABELS[brokerOf(a)] || brokerOf(a), clientId: a.clientId || userId, label: a.label, syncedAt: a.syncedAt, count: a.holdings?.length || 0, priceNote: a.priceNote || null, via: a.via || (brokerOf(a) === "zerodha" ? "mcp" : "api") })); }
 // Combines every synced broker account into one row per symbol, and attaches what the rest of the app knows about it:
 // valuation, thesis status, watchlist rating and a rule-based stance (accumulate / hold / ...).
+// Sync one broker login's holdings into this user's store (the route, and holding alerts' refresh while the market is open)
+async function syncBrokerAccount(client, { label = null, viaMcpFlag = false, expectKey = null } = {}) {
+  const profile = await client.profile(); if (!profile?.userId) throw new Error(`${client.name} did not return a client id for this login.`);
+  if (expectKey && `${client.id}:${profile.userId}` !== expectKey) throw new Error(`${client.name} is now signed in to another account (${profile.userId}).`);
+  const got = await client.holdings(), priceNote = got.priceNote; let holdings = got.holdings;
+  // INDmoney may name a stock without its NSE symbol: match it against the listed-companies list by name.
+  let unmatched = [];
+  if (got.unresolved?.length) {
+    const master = (await scripMaster()).list, norm = x => String(x).toLowerCase().replace(/\b(ltd|limited|the|india|co)\b|[^a-z0-9]/g, "");
+    for (const u of got.unresolved) { const hit = searchMaster(master, u.name, 5).find(m => norm(m.name) === norm(u.name)) || searchMaster(master, u.name, 1)[0]; const h = hit && makeHolding({ symbol: hit.symbol, exchange: hit.exchange, isin: u.isin, qty: u.qty, avg: u.avg, last: u.last }); if (h?.qty > 0) holdings.push(h); else unmatched.push(u.name); }
+  }
+  const key = `${client.id}:${profile.userId}`, store = await readJson(U.kiteHoldingsFile, { accounts: {} }); store.accounts ||= {};
+  const prev = store.accounts[key];
+  const extra = got.mf || got.us ? { mf: got.mf || [], mfSyncedAt: new Date().toISOString(), us: got.us || [], otherAssets: (got.other || []).slice(0, 50), unmatched } : {};
+  store.accounts[key] = { ...extra, broker: client.id, via: viaMcpFlag ? "mcp" : "api", clientId: profile.userId, label: String(label || "").trim().slice(0, 60) || prev?.label || `${client.name} - ${profile.name || profile.userId}`, name: profile.name || null, syncedAt: new Date().toISOString(), priceNote: priceNote || null, holdings };
+  await writeJson(U.kiteHoldingsFile, store);
+  console.log(`[${client.id}] Synced ${holdings.length} holding(s) for ${profile.userId}${viaMcpFlag ? " via MCP" : ""}.${priceNote ? ` ${priceNote}` : ""}`);
+  holdIndexDirty = true;
+  return key;
+}
 async function kiteHoldingsView() {
   const [store, { stocks, fundamentals, rows: vrows }] = await Promise.all([readHoldStore(), computeRows()]);
   const accounts = Object.entries(store.accounts || {});
@@ -731,7 +775,17 @@ async function kiteHoldingsView() {
   // for the same symbol, else at the watchlist price, and say so.
   const livePrice = new Map();
   for (const [, acct] of accounts) for (const h of acct.holdings || []) if (Number.isFinite(h.lastPrice) && !livePrice.has(h.symbol)) livePrice.set(h.symbol, h.lastPrice);
-  for (const [userId, acct] of accounts) for (const h00 of acct.holdings || []) {
+  // The app's own price for a stock (refreshed every few minutes, or streamed) beats the price the broker gave at the
+  // last sync once it is newer: a sync from Tuesday must not value ITC at Tuesday's close on Friday.
+  const fresh = new Map(), quoteMeta = new Map();
+  const freshFor = (sym, ex) => { const k = `${sym}|${ex}`; if (!fresh.has(k)) { let best = null; for (const key of [`${ex}:${sym}`, `${ex === "BSE" ? "NSE" : "BSE"}:${sym}`]) { const q = livePriceCache.get(key); if (q?.price > 0 && !q.stale && (!best || (q.at || 0) > (best.at || 0))) best = q; } fresh.set(k, best); } return fresh.get(k); };
+  for (const [userId, acct] of accounts) for (const h01 of acct.holdings || []) {
+    let h00 = h01; const syncAt = Date.parse(acct.syncedAt || "") || 0, q = freshFor(h01.symbol, h01.exchange === "BSE" ? "BSE" : "NSE");
+    if (q && (q.at || 0) > syncAt) {
+      const value = q.price * h01.qty, inv = Number.isFinite(h01.invested) ? h01.invested : Number.isFinite(h01.avgPrice) ? h01.avgPrice * h01.qty : null;
+      h00 = { ...h01, lastPrice: q.price, value, pnl: inv !== null ? value - inv : null, dayChangePct: q.prevClose > 0 ? Math.round((q.price / q.prevClose - 1) * 1000) / 10 : h01.dayChangePct };
+      quoteMeta.set(h01.symbol, { priceAt: new Date(q.at).toISOString(), priceSource: "live", priceFrom: q.source || null });
+    } else if (!quoteMeta.has(h01.symbol) && Number.isFinite(h01.lastPrice)) quoteMeta.set(h01.symbol, { priceAt: acct.syncedAt || null, priceSource: "broker", priceFrom: BROKER_LABELS[brokerOf(acct)] || brokerOf(acct) });
     // invested / value / P/L from quantity × average cost and × price when a broker or an import did not supply them
     const inv0 = Number.isFinite(h00.invested) ? h00.invested : Number.isFinite(h00.avgPrice) ? h00.avgPrice * h00.qty : null;
     const val0 = Number.isFinite(h00.value) ? h00.value : Number.isFinite(h00.lastPrice) ? h00.lastPrice * h00.qty : null;
@@ -759,7 +813,8 @@ async function kiteHoldingsView() {
     const base = { ...r, invested: r2(r.invested), value: r2(r.value), pnl: r2(r.pnl), avgPrice: r.qty ? r2(r.invested / r.qty) : null };
     const weightPct = totalValue > 0 ? Math.round((r.value / totalValue) * 1000) / 10 : null;
     const stance = holdingStance({ holding: base, weightPct, row: v, stock, thesis: th });
-    return { ...base, weightPct, company: stock?.company || null, inWatchlist: !!stock, watchlistPrice: stock?.price ?? null, stance,
+    const pm = quoteMeta.get(r.symbol) || (r.priceFromWatchlist ? { priceAt: stock?.priceAt || null, priceSource: "watchlist", priceFrom: stock?.priceSource || null } : { priceAt: null, priceSource: null, priceFrom: null });
+    return { ...base, ...pm, weightPct, company: stock?.company || null, inWatchlist: !!stock, watchlistPrice: stock?.price ?? null, stance,
       stockInfo: stock ? { id: stock.id, bucket: stock.bucket, action: stock.action, valuationLabel: stock.valuation, style: stock.style || null, note: stock.note || "", kpi: stock.kpi || "", latestNews: stock.latestNews || null, priceSource: stock.priceSource || null, updated: stock.updated || null } : null,
       valuation: v && v.view !== "No fundamentals" ? { view: v.view, status: v.status, ratio: v.ratio, pe: v.pe, fairMultiple: v.fairMultiple, basis: v.basis, fairValue: v.fairValue, upsideToBase: v.upsideToBase, zoneLow: v.zoneLow, zoneHigh: v.zoneHigh, gapToZone: v.gapToZone, confidence: v.confidence || null, stale: !!v.stale, roce: v.roce, roe: v.roe, promoter: v.promoter, salesCagr3: v.salesCagr3, profitCagr3: v.profitCagr3, low: v.low, high: v.high, rangePos: v.rangePos, cap: v.cap || null, reasons: v.reasons || [], dataAsOf: fundamentals[r.symbol]?.asOf || null } : null,
       thesis: th ? { status: th.status, reasons: th.reasons, conditions: th.conditions } : null };
@@ -1023,7 +1078,16 @@ async function bucketsPage() {
   for (const f of held) { const code = f.isin && amfi[f.isin]?.[2]; if (code) { const c = await readJson(mfNavFile(code), null); if (c?.category) catOf.set(`mf:${f.key}`, c.category); else queueMfNav([code]); } }
   const lines = (nw.lines || []).map(l => ({ ...l, fundCategory: catOf.get(l.id) || null }));
   const view = bucketView(lines, plan, { spend, liabilities: nw.totals?.liabilities || 0 });
-  return { ...view, goalsList: plan.goals, spend, net: nw.totals?.net ?? null, BUCKETS, growth: await bucketGrowth(view, plan).catch(e => ({ error: e.message })) };
+  const growth = await bucketGrowth(view, plan).catch(e => ({ error: e.message }));
+  return { ...view, goalsList: plan.goals, spend, net: nw.totals?.net ?? null, BUCKETS, growth, path: growth.error ? null : await pathView(growth).catch(e => ({ error: e.message })) };
+}
+// Path to ₹100 Cr (wealthpath.mjs): the bucket growth lines run forward until ₹10 Cr / ₹100 Cr; settings per login
+const pathFile = () => userFile("wealth-path.json");
+async function pathView(growth) {
+  const [p, nwSt] = await Promise.all([readJson(pathFile(), {}), readJson(networthFile(), {})]);
+  const hist = Array.isArray(nwSt.history) ? nwSt.history.slice(-400) : [];
+  const lines = growth.lines.map(l => ({ id: l.id, name: l.name, category: l.category, bucket: l.bucket, value: l.now, monthly: l.monthly, rate: l.rate }));
+  return { settings: sanitizePath({}, p), ...wealthPath(lines, { stepUp: growth.stepUp, inflation: growth.inflation, today: istDay(), age: growth.age, path: sanitizePath({}, p), actualGrowth: nwActualGrowth(hist) }) };
 }
 // "Till you retire": each bucket line grown with its monthly contribution and expected return (bucketgrowth.mjs)
 async function bucketGrowth(view, plan) {
@@ -1270,7 +1334,7 @@ async function syncKiteSlot(kc, slotId, slotLabel, label) {
 }
 
 // ---- Backup / restore: one JSON file with every file in your private folder ----
-const BACKUP_SECRET_FILES = /^(kite-session(-[\w-]+)?|kite-oauth(-[\w-]+)?|broker-sessions|broker-credentials|broker-mcp|notify|ai-keys?|login-2fa|secrets-key)\.json$/;
+const BACKUP_SECRET_FILES = /^(kite-session(-[\w-]+)?|kite-oauth(-[\w-]+)?|broker-sessions|broker-credentials|broker-mcp|notify|ai-keys?|login-2fa|cas-mail|secrets-key)\.json$/;
 const BACKUP_NAME_RE = /^[a-z0-9][\w-]{0,60}\.json$/i;
 async function makeBackup(includeSecrets) {
   const dir = userDir(), files = {};
@@ -2251,6 +2315,96 @@ async function checkEodRules() {
     if (changed) { await writeJson(rulesFile(), st); await fireEvents(evs); }
   }));
 }
+// ---- Holding alerts: profit / loss levels on what you hold, per account (holdalerts.mjs) ----
+// holding-alerts.json = { rules, fired: { holdKey: state }, autoSync: true, syncLog: { accountId: { at, ok, error } } }
+const holdAlertsFile = () => userFile("holding-alerts.json");
+let holdIndexDirty = true;
+async function holdAccounts() {
+  const [store, hs] = await Promise.all([readHoldStore(), readJson(taxHoldersFile(), { holders: {} })]);
+  return Object.entries(store.accounts || {}).map(([id, a]) => ({ id, label: a.label || id, broker: brokerOf(a), owner: hs.holders?.[id] || null, syncedAt: a.syncedAt || null, via: a.via || null, slot: a.slot || null, imported: isImportedAcct(a), holdings: a.holdings || [] }));
+}
+function holdQuote(sym, ex = "NSE") {
+  const other = ex === "BSE" ? "NSE" : "BSE";
+  for (const k of [`${ex}:${sym}`, `${other}:${sym}`]) { const q = livePriceCache.get(k) || lastPrices.get(k); if (q?.price > 0) return { price: q.price, prevClose: q.prevClose ?? null, asOf: q.asOf || q.at || null }; }
+  return null;
+}
+// One look for the signed-in user. dry: work out the status only (the page); quiet: a new or edited rule starts from
+// where each stock is now, so levels already passed are not alerted.
+async function runHoldAlerts({ dry = false, quiet = false } = {}) {
+  return withUserLock(async () => {
+    const st = await readJson(holdAlertsFile(), { rules: [], fired: {} }); if (!(st.rules || []).length) return { status: [], events: [] };
+    const accounts = await holdAccounts(), quoteOf = (sym, ex) => holdQuote(sym, ex) || (() => { for (const a of accounts) for (const h of a.holdings) if (h.symbol === sym && h.lastPrice > 0) return { price: h.lastPrice, prevClose: null }; return null; })();
+    const r = checkHoldAlerts(st.rules, accounts, quoteOf, st.fired || {}, { day: istDay(), quiet });
+    if (dry) return { status: r.status, events: [] };
+    st.fired = r.fired; st.lastCheck = new Date().toISOString(); await writeJson(holdAlertsFile(), st);
+    if (r.events.length) await fireEvents(r.events);
+    return { status: r.status, events: r.events };
+  });
+}
+// symbol → users with an active holding alert covering it (rebuilt every 10 minutes and after a save or a sync)
+const holdIndex = new Map();
+async function loadHoldIndex() {
+  const next = new Map();
+  await forEachUser(async () => {
+    const u = currentUser(), st = await readJson(holdAlertsFile(), { rules: [] }), rules = (st.rules || []).filter(r => r.active); if (!rules.length) return;
+    const accounts = await holdAccounts();
+    for (const r of rules) for (const h of ruleHoldings(r, accounts)) (next.get(h.symbol) || next.set(h.symbol, new Map()).get(h.symbol)).set(u.id, u);
+  });
+  holdIndex.clear(); for (const [k, v] of next) holdIndex.set(k, v); holdIndexDirty = false;
+}
+if (!process.env.NODE_TEST_CONTEXT) setTimeout(() => loadHoldIndex().catch(() => {}), 3000).unref();
+setInterval(() => { if (holdIndexDirty || marketIsOpen()) loadHoldIndex().catch(() => {}); }, 10 * 60e3).unref();
+const holdCheckedAt = new Map(); // userId → last live check (at most every 10 s per user)
+priceBus.on("quote", (key, q) => {
+  const sym = key.slice(key.indexOf(":") + 1), users = holdIndex.get(sym); if (!users?.size || q.stale || !(q.price > 0)) return;
+  for (const [uid, u] of users) {
+    if (Date.now() - (holdCheckedAt.get(uid) || 0) < 10e3) continue; holdCheckedAt.set(uid, Date.now());
+    asUser(u, () => runHoldAlerts()).catch(e => console.error(`[holdalerts] ${e.message}`));
+  }
+});
+// Every minute while the market is open: a look with the latest prices (covers stocks without a live feed). Every 15
+// minutes: refresh the holdings of the API-connected accounts (Dhan, Angel One, Groww, INDmoney) these alerts watch,
+// so today's swing buys and new average prices are picked up. Zerodha refreshes when you sync it (its login is daily).
+setInterval(() => {
+  if (!marketIsOpen()) return;
+  forEachUser(async () => { const st = await readJson(holdAlertsFile(), { rules: [] }); if ((st.rules || []).some(r => r.active)) await runHoldAlerts(); }).catch(e => console.error(`[holdalerts] ${e.message}`));
+}, 60e3).unref();
+// Sync one stored account from its broker (Zerodha through its Kite card; the others through their API or MCP login).
+// Imported CSV accounts can't be synced. → { id, label, ok, error?, skipped? }
+async function syncStoredAccount(a) {
+  const out = { id: a.id, label: a.label, at: new Date().toISOString() };
+  try {
+    if (a.imported) return { ...out, ok: false, skipped: true, error: "imported from a file: import a new one to update it" };
+    if (a.broker === "zerodha") {
+      const slot = a.slot || "main", kc = await kiteFor(slot);
+      if (!kc.config.enabled || !(await kc.hasSession())) return { ...out, ok: false, error: "Zerodha login expired: log in again on Connect brokers" };
+      const sl = (await kiteSlotList()).find(x => x.id === slot); await syncKiteSlot(kc, slot, sl?.label || null);
+      return { ...out, ok: true };
+    }
+    const viaMcpFlag = a.via === "mcp" && !!brokerMcp[a.broker], client = viaMcpFlag ? brokerMcp[a.broker] : brokers[a.broker];
+    if (!client) return { ...out, ok: false, error: "this broker isn't connected here" };
+    await syncBrokerAccount(client, { viaMcpFlag, expectKey: a.id });
+    return { ...out, ok: true };
+  } catch (e) { return { ...out, ok: false, error: e.loginRequired ? "login expired: log in again on Connect brokers" : String(e.message || e).slice(0, 160) }; }
+}
+async function refreshHoldAccounts({ force = false } = {}) {
+  const st = await readJson(holdAlertsFile(), { rules: [] }); if (!force && (st.autoSync === false || !(st.rules || []).some(r => r.active))) return [];
+  const accounts = await holdAccounts(), want = new Set(); for (const r of (st.rules || []).filter(x => x.active)) for (const a of accounts) if (r.accounts === "all" || r.accounts.includes(a.id)) want.add(a.id);
+  const out = [];
+  for (const a of accounts.filter(x => want.has(x.id) && x.broker !== "zerodha" && !x.imported && (brokers[x.broker] || brokerMcp[x.broker]))) {
+    const r = await syncStoredAccount(a); out.push({ id: r.id, at: r.at, ok: r.ok, ...(r.error ? { error: r.error } : {}) });
+  }
+  if (out.length) await withUserLock(async () => { const s2 = await readJson(holdAlertsFile(), { rules: [] }); s2.syncLog = { ...(s2.syncLog || {}), ...Object.fromEntries(out.map(o => [o.id, o])) }; await writeJson(holdAlertsFile(), s2); });
+  return out;
+}
+setInterval(() => { if (marketIsOpen()) forEachUser(async () => { if ((await refreshHoldAccounts()).some(o => o.ok)) await runHoldAlerts(); }).catch(e => console.error(`[holdalerts] sync: ${e.message}`)); }, 15 * 60e3).unref();
+async function holdAlertsView() {
+  const [st, accounts, live] = await Promise.all([readJson(holdAlertsFile(), { rules: [], fired: {} }), holdAccounts(), runHoldAlerts({ dry: true })]);
+  return { rules: (st.rules || []).map(r => ({ ...r, summary: describeHoldRule(r) })), defaults: HOLD_DEFAULTS, autoSync: st.autoSync !== false, lastCheck: st.lastCheck || null,
+    accounts: accounts.map(a => ({ id: a.id, label: a.label, broker: a.broker, owner: a.owner, holdings: a.holdings.filter(h => h.qty > 0).length, syncedAt: a.syncedAt, autoRefresh: a.broker !== "zerodha", sync: st.syncLog?.[a.id] || null })),
+    status: live.status.map(x => ({ id: x.rule.id, rows: x.rows.slice(0, 120) })), marketOpen: marketIsOpen() };
+}
+
 // Everything you track with its upcoming events (shared by the Home panel, heads-up alerts and the digests)
 async function upcomingEvents({ pastDays = 3, aheadDays = 30 } = {}) {
   const [ce, stocks, sw, hold] = await Promise.all([corpEvents(), readWatchlist(), readJson(swingFile(), {}), readHoldStore()]);
@@ -2286,7 +2440,7 @@ async function eventHeadsUps() {
 // Digests (Telegram): morning 09:00 IST and evening 16:00 IST on weekdays, when switched on
 // Morning brief data (Home card and the Telegram morning note): buy-zone hits, last session's big moves in your
 // holdings, order wins for your stocks, trailing stops raised. Saved data only: no outside site is asked.
-async function briefData() {
+async function briefData({ wait = false } = {}) {
   const today = istDay(), [{ rows }, hold, ord, st, stocks] = await Promise.all([computeRows(), readHoldStore(), readJson(ordersFile, { orders: [] }), readJson(swingFile(), {}), readWatchlist()]);
   const held = new Map(); for (const a of Object.values(hold.accounts || {})) for (const h of a.holdings || []) if (h.symbol) { const x = held.get(h.symbol) || { symbol: h.symbol, name: h.name, qty: 0, dayChangePct: h.dayChangePct }; x.qty += h.qty || 0; held.set(h.symbol, x); }
   const mine = new Set([...held.keys(), ...stocks.map(symOf), ...(st.positions || []).map(p => p.symbol), ...(st.watch || []).map(w => w.symbol)]);
@@ -2306,7 +2460,56 @@ async function briefData() {
   const themes = (await readJson(themePlanFile(), null))?.themes?.length ? (await themesView().catch(() => null))?.bulkNow || [] : [];
   const inPlan = new Set(themes.map(x => x.symbol));
   const funds = (await syncedMutualFunds().catch(() => [])).length ? (await mfReview().catch(() => null))?.bulkNow || [] : [];
-  return { zones: zones.filter(z => !inPlan.has(z.symbol)), moves, orders, trails, themes, funds };
+  // the Home card must not wait on a cold read of every saved chart: give these 1.5 s, the next open has them warm
+  const soon = p => wait ? p.catch(() => null) : Promise.race([p.catch(() => null), new Promise(r => setTimeout(() => r(null), 1500).unref?.())]);
+  const [pulse, harvest] = await Promise.all([soon(marketPulse({ mine })), soon(harvestNow())]);
+  return { zones: zones.filter(z => !inPlan.has(z.symbol)), moves, orders, trails, themes, funds, pre: marketSection(pulse), post: harvestSection(harvest) };
+}
+// Regime (Trade desk), the 5 best sectors over 3 months and the last session's breakouts on volume: saved data only
+async function marketPulse({ mine = new Set() } = {}) {
+  const [reg, lc, rows] = await Promise.all([deskRegime().catch(() => null), leaderContext().catch(() => null), screenRows().catch(() => [])]);
+  const last = rows.reduce((a, r) => (r.day > a ? r.day : a), "");
+  return { day: last || null, regime: reg?.mode ? { key: reg.mode.key, label: reg.mode.label, advice: reg.mode.advice, score: reg.score, max: reg.max } : null,
+    sectors: (lc?.sectors || []).map(s => ({ key: s.key, name: s.name, m3: s.m3 })), nifty3m: lc?.nifty3m ?? null,
+    breakouts: pickBreakouts(rows.filter(r => r.day === last), { leaders: lc?.members, nifty3m: lc?.nifty3m, mine }) };
+}
+const mySymbols = async () => {
+  const [hold, st, stocks] = await Promise.all([readHoldStore(), readJson(swingFile(), {}), readWatchlist()]), out = new Set([...stocks.map(symOf), ...(st.positions || []).map(p => p.symbol), ...(st.watch || []).map(w => w.symbol)]);
+  for (const a of Object.values(hold.accounts || {})) for (const h of a.holdings || []) if (h.symbol) out.add(h.symbol);
+  return out;
+};
+// Tax harvest (1 Jan – 31 Mar): per person (PAN), the long-term exemption still unused (your brokers' P&L when it has
+// trades, else the tradebook) and the oldest-first shares that would use it, account by account
+async function harvestNow(today = istDay()) {
+  const m = Number(today.slice(5, 7)); if (m < 1 || m > 3) return null;
+  const [st, accounts] = await Promise.all([readJson(taxFile(), { trades: [] }), accountsList()]); if (!accounts.length) return null;
+  const pnl = await pnlPage(null).catch(() => null), single = accounts.length === 1 ? accounts[0].id : null, holders = [];
+  const groups = pnl?.holders?.length && pnl.rows.some(r => r.trades) ? pnl.holders.map(h => ({ name: h.name, accounts: h.accounts, left: h.tax?.exemptLeft })) : [{ name: "Me", accounts: accounts.map(a => a.id), left: null }];
+  for (const g of groups) {
+    let left = Number.isFinite(g.left) ? g.left : null; const ideas = [];
+    for (const id of g.accounts) {
+      if (left !== null && left < 500) break;
+      const v = taxView({ trades: (st.trades || []).filter(x => (x.account || single) === id), holdings: await taxHoldings(id), today, exemptLeft: left });
+      if (left === null) left = v.realised.exemptLeft;
+      for (const x of v.ideas.harvestGains) { ideas.push(x); left -= x.gain; }
+    }
+    const used = ideas.reduce((a, x) => a + x.gain, 0);
+    holders.push({ name: g.name, exemptLeft: (left ?? 0) + used, ideas });
+  }
+  return harvestReminder({ today, holders });
+}
+// After the evening NSE file: breakouts on volume, a sector entering the top 5, a regime change → alerts (Telegram when
+// connected). The state (yesterday's top 5 and regime) is kept even when the alerts are off, so switching on is quiet.
+async function setupAlerts() {
+  await forEachUser(() => withUserLock(async () => {
+    const cfg = await readJson(U.notifyFile, {}), prefs = sanitizeSetups({}, cfg.setups || {}), file = userFile("setup-state.json"), prev = await readJson(file, null);
+    const pulse = await marketPulse({ mine: await mySymbols() }); if (!pulse.day || prev?.day === pulse.day) return;
+    const { events, state } = setupEvents({ day: pulse.day, prev, pulse, prefs });
+    await writeJson(file, state); if (events.length) await fireEvents(events);
+  }));
+}
+async function harvestAlerts() {
+  await forEachUser(async () => { const cfg = await readJson(U.notifyFile, {}); if (!sanitizeSetups({}, cfg.setups || {}).harvest) return; const ev = harvestEvent(await harvestNow(), istDay()); if (ev) await fireEvents([ev]); });
 }
 async function briefView() {
   const [swing, up, rulesSt, extra] = await Promise.all([swingView({ alerts: false }).catch(() => null), upcomingEvents({ pastDays: 0, aheadDays: 7 }).catch(() => ({ events: [] })), readJson(rulesFile(), { rules: [] }), briefData()]);
@@ -2317,7 +2520,7 @@ async function briefView() {
 async function digestData(kind) {
   const day = istDay(), [swing, up, cfg] = await Promise.all([swingView({ alerts: false }).catch(() => null), upcomingEvents({ pastDays: 0, aheadDays: 7 }), readJson(U.notifyFile, {})]);
   const appUrl = process.env.APP_URL || process.env.PUBLIC_URL || "";
-  if (kind === "morning") { const rules = ((await readJson(rulesFile(), { rules: [] })).rules || []).filter(r => r.active).length, extra = await briefData().catch(() => ({})); return { html: morningDigest({ day, swing, events: up.events, rules, appUrl, ...extra }), cfg }; }
+  if (kind === "morning") { const rules = ((await readJson(rulesFile(), { rules: [] })).rules || []).filter(r => r.active).length, extra = await briefData({ wait: true }).catch(() => ({})); return { html: morningDigest({ day, swing, events: up.events, rules, appUrl, ...extra }), cfg }; }
   const hold = await holdingsOf("all"); let dayChange = 0, value = 0, prevValue = 0; const movers = [];
   for (const h of hold) { const q = livePriceCache.get(`NSE:${h.symbol}`); if (!(h.price > 0)) continue; value += h.price * h.qty; if (q?.prevClose > 0) { dayChange += (h.price - q.prevClose) * h.qty; prevValue += q.prevClose * h.qty; movers.push({ symbol: h.symbol, dayPct: (h.price / q.prevClose - 1) * 100 }); } }
   const store = await readJson(U.alertsFile, { events: [] }), fired = store.events.filter(e => String(e.at || "").slice(0, 10) === day && (e.type === "rule" || String(e.type).startsWith("swing")));
@@ -2334,7 +2537,7 @@ let lastDigestTick = { morning: null, evening: null, headsUp: null, eodRules: nu
 setInterval(() => {
   const n = new Date(Date.now() + 5.5 * 3600e3), m = n.getUTCHours() * 60 + n.getUTCMinutes(), w = n.getUTCDay(), day = n.toISOString().slice(0, 10);
   if (w === 0 || w === 6) return;
-  if (m >= 510 && lastDigestTick.headsUp !== day) { lastDigestTick.headsUp = day; eventHeadsUps().catch(e => console.error(`[events] heads-up: ${e.message}`)); }
+  if (m >= 510 && lastDigestTick.headsUp !== day) { lastDigestTick.headsUp = day; eventHeadsUps().catch(e => console.error(`[events] heads-up: ${e.message}`)); harvestAlerts().catch(e => console.error(`[harvest] ${e.message}`)); }
   for (const [kind, from, to] of [["morning", 540, 575], ["evening", 960, 1020]]) {
     if (m < from || m > to || lastDigestTick[kind] === day) continue; lastDigestTick[kind] = day;
     forEachUser(async () => { const cfg = await readJson(U.notifyFile, {}); if (!cfg.digest?.[kind] || !cfg.telegram?.enabled) return; try { await sendDigest(kind); console.log(`[digest] ${kind} sent to ${currentUser().username}`); } catch (e) { console.error(`[digest] ${currentUser().username}: ${e.message}`); } }).catch(() => {});
@@ -2718,7 +2921,7 @@ async function runEod({ backfillDays = Number(process.env.EOD_BACKFILL_DAYS) || 
     const now = new Date(Date.now() + 5.5 * 3600e3), today = now.toISOString().slice(0, 10), afterPublish = now.getUTCHours() * 60 + now.getUTCMinutes() >= 18 * 60 + 10;
     for (const day of weekdaysBack(today, 10)) {
       if (have.has(day) || (day === today && !afterPublish)) continue;
-      try { const g = await eodIngest(day, universe); if (g) { have.add(g.day); if (g.day === today) checkEodRules().catch(e => console.error(`[rules] ${e.message}`)); st.lastDay = [st.lastDay || "", g.day].sort().at(-1); console.log(`[eod] ${g.day}: ${g.bars.size} stocks, ${g.idxBars.size} indices`); } else if (day !== today) have.add(day); }
+      try { const g = await eodIngest(day, universe); if (g) { have.add(g.day); if (g.day === today) { checkEodRules().catch(e => console.error(`[rules] ${e.message}`)); setupAlerts().catch(e => console.error(`[setups] ${e.message}`)); } st.lastDay = [st.lastDay || "", g.day].sort().at(-1); console.log(`[eod] ${g.day}: ${g.bars.size} stocks, ${g.idxBars.size} indices`); } else if (day !== today) have.add(day); }
       catch (e) { eodState.lastError = e.message; if (e.rateLimited) break; }
       await new Promise(r => setTimeout(r, 1500));
     }
@@ -2857,6 +3060,23 @@ async function screenRows() {
   scrRowsMemo = { gen, p };
   return p;
 }
+// The 5 best NSE sectors over 3 months (sector indices only, not themes) and their stocks, plus Nifty 50's 3-month
+// return counted the same way a stock's is (63 sessions). Index lists come from the Smart indices cache (fetched in the
+// background the first time). Used by the "Leaders in leading sectors" screen, setup alerts and the morning brief.
+async function leaderContext({ top = 5 } = {}) {
+  const st = await sectorStore(), lists = (await idxStore()).lists, ns = indexSeries(st.names.NIFTY50 || { c: [] });
+  const nifty3m = ns.length > 64 ? Math.round((ns.at(-1)[1] / ns.at(-64)[1] - 1) * 1000) / 10 : null;
+  const all = await allIndexNames().catch(() => []), liveKey = new Map(all.map(x => [idxKey(x.name), x.name])), secs = [];
+  for (const [k, e] of Object.entries(st.names)) {
+    if (classifyIndex(e.name) !== "sector") continue;
+    const p = sectorPerf(indexSeries(e)); if (!p || !Number.isFinite(p.ret.m3) || Date.parse(st.days.at(-1)) - Date.parse(p.day) > 10 * 864e5) continue;
+    secs.push({ key: k, name: e.name, nse: liveKey.get(k) || e.name, m3: p.ret.m3, m1: p.ret.m1, d1: p.ret.d1 });
+  }
+  secs.sort((a, b) => b.m3 - a.m3);
+  const leading = secs.slice(0, top), map = new Map(); let loading = 0;
+  for (const s of leading) { const c = lists[normIndex(s.nse)]; if (c?.rows?.length) { s.stocks = c.rows.length; for (const r of c.rows) if (!map.has(r.symbol)) map.set(r.symbol, s.name); } else { loading++; indexData(s.nse).catch(() => {}); } }
+  return { sectors: leading, ranked: secs.map((s, i) => ({ key: s.key, name: s.name, rank: i + 1, m3: s.m3 })), members: map, nifty3m, loading, asOf: st.days.at(-1) || null };
+}
 async function screensView(q) {
   const st = await screensState(), f = sanitizeScreen(q);
   if (process.env.SCREENS_AUTO !== "0" && !process.env.NODE_TEST_CONTEXT) {
@@ -2871,12 +3091,14 @@ async function screensView(q) {
     if (!c?.rows?.length || Date.now() - (c.at || 0) > 7 * 864e5) indexData(nm).catch(() => {}); // lists change twice a year: a weekly refresh is plenty
     if (!members) { members = new Set(); const job = idxJobs.get(key); if (job?.error && !job.p) indexError = `The list of ${SCREEN_INDEXES[f.index][0]} stocks could not be fetched from NSE (${String(job.error).slice(0, 120)}). It is tried again in a few minutes; Smart indices can also import the list from a file.`; else indexLoading = true; }
   }
-  const all = await screenRows(), rows = applyScreen(all.map(r => ({ ...r })), f, { members }), ath = await athStore(), ipo = await ipoIssues();
+  const lc = await leaderContext().catch(() => null), ctx = { members, leaders: lc?.members || null, nifty3m: lc?.nifty3m ?? null };
+  const all = await screenRows(), rows = applyScreen(all.map(r => ({ ...r })), f, ctx), ath = await athStore(), ipo = await ipoIssues();
   const needAth = st.universe.filter(x => !st.listings[x]), haveAth = needAth.filter(x => ath[x]?.ath).length;
   return { ready: all.length > 0, built: st.built || null, asOf: all.reduce((a, r) => (r.day > a ? r.day : a), ""), stocks: all.length, listings: Object.keys(st.listings).length, historyDays: all.length ? Math.max(...all.map(r => r.days)) : 0,
     build: { running: scrJob.running, done: scrJob.done, total: scrJob.total, error: scrJob.error }, ath: { running: athJob.running, done: athJob.done, total: athJob.total, error: athJob.error, have: haveAth, need: needAth.length },
     ipoPrices: Object.keys(ipo.issues || {}).length + Object.keys(ipo.manual || {}).length, filter: f, total: rows.length, rows: rows.slice(0, 300),
-    presets: Object.fromEntries(Object.entries(SCREEN_PRESETS).map(([k, p]) => [k, { label: p.label, icon: p.icon, hint: p.hint, count: applyScreen(all.map(r => ({ ...r })), sanitizeScreen({ preset: k }), { members }).length }])),
+    presets: Object.fromEntries(Object.entries(SCREEN_PRESETS).map(([k, p]) => [k, { label: p.label, icon: p.icon, hint: p.hint, count: applyScreen(all.map(r => ({ ...r })), sanitizeScreen({ preset: k }), ctx).length }])),
+    leaders: lc ? { sectors: lc.sectors.map(s => ({ name: s.name, m3: s.m3, stocks: s.stocks ?? null })), nifty3m: lc.nifty3m, loading: lc.loading, noSectors: !lc.sectors.length } : null,
     indexes: Object.fromEntries(Object.entries(SCREEN_INDEXES).map(([k, v]) => [k, v[0]])), indexLoading, indexError, indexStocks: f.index && members?.size ? members.size : null,
     sorts: Object.fromEntries(Object.entries(SCREEN_SORTS).map(([k, v]) => [k, v[0]])), options: SCREEN_OPTIONS };
 }
@@ -3319,6 +3541,100 @@ async function usHoldings() {
 }
 // Imported / hand-entered funds, valued at the latest AMFI NAV; funds a broker sync already brings are skipped (no double count)
 const fundKeyName = n => String(n || "").toLowerCase().replace(/\b(plan|option|fund|scheme|the|direct|regular|growth|idcw|dividend|payout|reinvestment)\b|[^a-z0-9]/g, "");
+// Save funds from a CAS / CSV into other.json (st already read; written here). A CAS is the full picture for one PAN:
+// it replaces that PAN's earlier CAS rows only (yours and your wife's statements live side by side). Rows from before
+// v5.81 have no PAN: a CAS replaces them when it shares a folio with them (same person). An older statement than the
+// one already saved for that PAN is skipped (mail can arrive out of order). → { ids, count, skipped, key }
+async function saveImportedFunds(st, funds, { source = "csv", statementTo = null, pan = null, owner = null, via = "upload", now = new Date().toISOString() } = {}) {
+  st.mf ||= []; const key = source === "cas" ? panKey(pan || "") || (owner ? `name:${String(owner).toLowerCase()}` : null) : null;
+  if (!owner && key) owner = (await casMailPeople()).find(p => p.key === key)?.name || null;
+  if (source === "cas") {
+    const mine = st.mf.filter(f => f.source === "cas" && key && f.panKey === key), newest = mine.map(f => f.statementTo || "").sort().at(-1);
+    if (statementTo && newest && statementTo < newest) return { ids: new Set(), count: 0, skipped: true, key };
+    const folios = new Set(funds.map(f => f.folio).filter(Boolean));
+    st.mf = st.mf.filter(f => !(f.source === "cas" && (key ? f.panKey === key || (!f.panKey && (folios.has(f.folio) || !st.mf.some(x => x.source === "cas" && x.panKey))) : !f.panKey)));
+  }
+  const ids = new Set();
+  for (const f of funds) {
+    const ex = st.mf.find(x => x.isin && x.isin === f.isin && (x.folio || "") === (f.folio || "") && x.source !== "manual");
+    const row = { id: ex?.id || crypto.randomUUID().slice(0, 8), source, isin: f.isin, name: f.name, amc: f.amc || null, folio: f.folio || null, units: f.units, cost: f.cost ?? null, nav: f.nav ?? null, navDate: f.navDate || null, value: f.value ?? null, registrar: f.registrar || null, importedAt: now, statementTo, ...(key ? { panKey: key } : {}), ...(owner ? { owner } : {}), via };
+    if (ex) Object.assign(ex, row); else st.mf.push(row);
+    ids.add(row.id);
+  }
+  st.mf = st.mf.slice(0, 400);
+  await writeJson(otherFile(), st);
+  return { ids, count: funds.length, skipped: false, key };
+}
+
+// ---- CAS from e-mail: a read-only look at your mailbox for CAMS / KFintech / MF Central statements ----
+// cas-mail.json (secret: sealed at rest, never backed up, never sent to the browser) = { on, host, port, user, pass,
+// folder, people: [{ name, password }] }; cas-mail-state.json = { uidValidity, lastUid, lastRun, watchUntil, log }.
+const casMailFile = () => userFile("cas-mail.json"), casMailStateFile = () => userFile("cas-mail-state.json");
+async function casMailPeople() { const c = await readJson(casMailFile(), {}); return (c.people || []).map(p => ({ name: p.name, key: panKey(p.password || "") || (p.name ? `name:${String(p.name).toLowerCase()}` : null) })); }
+const CAS_MAIL_HOSTS = { "gmail.com": "imap.gmail.com", "googlemail.com": "imap.gmail.com", "outlook.com": "outlook.office365.com", "hotmail.com": "outlook.office365.com", "live.com": "outlook.office365.com", "yahoo.com": "imap.mail.yahoo.com", "yahoo.co.in": "imap.mail.yahoo.com", "icloud.com": "imap.mail.me.com", "me.com": "imap.mail.me.com", "zoho.com": "imap.zoho.com", "zohomail.in": "imap.zoho.in" };
+function casMailPublic(c = {}, stt = {}) {
+  return { on: !!c.on, user: c.user || "", host: c.host || "", port: c.port || 993, folder: c.folder || "INBOX", hasPass: !!c.pass,
+    people: (c.people || []).map(p => ({ name: p.name, hasPassword: !!p.password, hint: /^[A-Z]{5}\d{4}[A-Z]$/.test(p.password || "") ? `PAN ${p.password.slice(0, 2)}•••••${p.password.slice(-2)}` : p.password ? "password saved" : "no password" })),
+    lastRun: stt.lastRun || null, lastOk: stt.lastOk || null, lastError: stt.lastError || null, watchUntil: stt.watchUntil || null, log: (stt.log || []).slice(0, 15) };
+}
+let casMailRunning = new Set();
+// One look at the mailbox: new CAS e-mails since the last look, oldest first; each PDF is opened with the saved
+// passwords (and without one); funds go in with saveImportedFunds. → { checked, imported: [{ person, count }], log }
+async function casMailRun({ reason = "schedule" } = {}) {
+  const me = currentUser()?.id || "solo"; if (casMailRunning.has(me)) return { busy: true }; casMailRunning.add(me);
+  const c = await readJson(casMailFile(), {}), stt = await readJson(casMailStateFile(), {}), now = new Date(), log = [], imported = [];
+  let imap = null;
+  try {
+    if (!c.user || !c.pass) throw new Error("Add your e-mail address and app password first.");
+    imap = await openImap({ host: c.host || CAS_MAIL_HOSTS[c.user.split("@")[1]?.toLowerCase()] || "imap.gmail.com", port: c.port || 993, secure: c.secure !== false });
+    await imap.login(c.user, String(c.pass).replace(/\s+/g, ""));
+    const box = await imap.examine(c.folder || "INBOX");
+    if (stt.uidValidity && stt.uidValidity !== box.uidValidity) stt.lastUid = 0;
+    const since = stt.lastRun ? new Date(Date.parse(stt.lastRun) - 3 * 864e5) : new Date(now - 60 * 864e5);
+    const uids = (await imap.search(casSearch(since))).filter(u => u > (stt.lastUid || 0)).sort((a, b) => a - b).slice(-40);
+    const heads = (await imap.headers(uids)).filter(h => looksLikeCas(h.headers)).sort((a, b) => a.uid - b.uid);
+    const tries = [...(c.people || []).filter(p => p.password).map(p => ({ name: p.name, pw: p.password })), { name: null, pw: "" }];
+    for (const h of heads) {
+      const entry = { at: now.toISOString(), uid: h.uid, from: String(h.headers.from || "").replace(/<[^>]*>/g, "").trim().slice(0, 60), subject: String(h.headers.subject || "").slice(0, 120), date: h.headers.date ? new Date(h.headers.date).toISOString().slice(0, 10) : null };
+      if (h.size > 25e6) { log.push({ ...entry, result: "skipped: larger than 25 MB" }); continue; }
+      const raw = await imap.fetch(h.uid), { pdfs } = raw ? mailParts(raw) : { pdfs: [] };
+      if (!pdfs.length) { log.push({ ...entry, result: "no PDF attached (a download link? open it and import the PDF by hand)" }); continue; }
+      for (const pdf of pdfs) {
+        let got = null, locked = false;
+        for (const t of tries) {
+          try { const r = parseCas(await pdfLines(pdf.data, t.pw)); got = { ...r, person: t.name }; break; }
+          catch (e) { if (e.needPassword || /password/i.test(e.message)) { locked = true; continue; } got = { error: e.message }; break; }
+        }
+        if (!got) { log.push({ ...entry, file: pdf.filename, result: locked ? "could not open: none of the saved passwords fits (CAMS mailback: the password you chose; MF Central: as shown when you downloaded it)" : "could not read" }); continue; }
+        if (got.error) { log.push({ ...entry, file: pdf.filename, result: `could not read: ${got.error}` }); continue; }
+        if (!got.funds.length) { log.push({ ...entry, file: pdf.filename, result: "opened, but no fund balances in it (only CAMS / KFintech / MF Central CAS statements are read)" }); continue; }
+        const st = await readJson(otherFile(), {});
+        const r = await saveImportedFunds(st, got.funds, { source: "cas", statementTo: got.statementTo, pan: got.pan, owner: got.person, via: "mail" });
+        if (r.skipped) { log.push({ ...entry, file: pdf.filename, result: "older than the statement already saved: skipped" }); continue; }
+        const who = got.person || (await casMailPeople()).find(p => p.key === r.key)?.name || null;
+        imported.push({ person: who, count: r.count, statementTo: got.statementTo });
+        log.push({ ...entry, file: pdf.filename, result: `imported ${r.count} fund${r.count === 1 ? "" : "s"}${who ? ` for ${who}` : ""}${got.statementTo ? ` (statement to ${got.statementTo})` : ""}`, ok: true });
+      }
+    }
+    if (heads.length || uids.length) stt.lastUid = Math.max(stt.lastUid || 0, ...uids);
+    stt.uidValidity = box.uidValidity; stt.lastOk = now.toISOString(); stt.lastError = null;
+    if (imported.length) stt.watchUntil = null;
+  } catch (e) { stt.lastError = e.message; log.push({ at: now.toISOString(), result: `check failed: ${e.message}` }); }
+  finally { await imap?.logout().catch(() => {}); casMailRunning.delete(me); }
+  stt.lastRun = now.toISOString(); stt.log = [...log.reverse(), ...(stt.log || [])].slice(0, 40);
+  await writeJson(casMailStateFile(), stt);
+  if (imported.length) await fireEvents([{ key: `mf-mail-${now.getTime()}`, at: now.toISOString(), type: "mf-import", title: `🧺 Mutual funds updated from your CAS e-mail`, detail: imported.map(i => `${i.person || "Statement"}: ${i.count} fund${i.count === 1 ? "" : "s"}${i.statementTo ? ` (to ${i.statementTo})` : ""}`).join("\n") }]).catch(() => {});
+  return { reason, checked: true, imported, log, error: stt.lastError };
+}
+// every 10 minutes: a mailbox is looked at every 6 hours, or every 10 minutes while you wait for a CAS you asked for
+setInterval(() => {
+  forEachUser(async () => {
+    const c = await readJson(casMailFile(), {}); if (!c.on || !c.user || !c.pass) return;
+    const stt = await readJson(casMailStateFile(), {}), last = Date.parse(stt.lastRun || 0) || 0, watching = Date.parse(stt.watchUntil || 0) > Date.now();
+    if (Date.now() - last >= (watching ? 10 : 360) * 60e3) await casMailRun();
+  }).catch(e => console.error(`[cas-mail] ${e.message}`));
+}, 10 * 60e3).unref();
+
 async function importedFunds(syncedRaw = null) {
   const [other, amfi] = await Promise.all([readJson(otherFile(), {}), amfiNav()]);
   const synced = syncedRaw || Object.values((await readHoldStore()).accounts || {}).flatMap(a => a.mf || []);
@@ -3405,13 +3721,19 @@ const idxTtl = () => (marketIsOpen() ? 15 * 60e3 : 6 * 3600e3);
 const IDX_FILES = { NIFTY50: "ind_nifty50list.csv", NIFTYNEXT50: "ind_niftynext50list.csv", NIFTY100: "ind_nifty100list.csv", NIFTY200: "ind_nifty200list.csv", NIFTYMIDCAP150: "ind_niftymidcap150list.csv", NIFTYSMALLCAP250: "ind_niftysmallcap250list.csv", NIFTY500: "ind_nifty500list.csv",
   NIFTY200MOMENTUM30: "ind_nifty200Momentum30_list.csv", NIFTY500MOMENTUM50: "ind_nifty500Momentum50_list.csv", NIFTY500QUALITY50: "ind_nifty500Quality50_list.csv", NIFTY100QUALITY30: "ind_nifty100Quality30list.csv", NIFTY200QUALITY30: "ind_nifty200Quality30_list.csv",
   NIFTYMIDCAP150QUALITY50: "ind_niftymidcap150quality50list.csv", NIFTYALPHA50: "ind_nifty_Alpha_Index.csv", NIFTY500VALUE50: "ind_nifty500Value50_list.csv", NIFTY200VALUE30: "ind_nifty200Value30_list.csv", NIFTY100LOWVOLATILITY30: "ind_Nifty100LowVolatility30list.csv",
-  NIFTYDIVIDENDOPPORTUNITIES50: "ind_niftydivopp50list.csv", NIFTYALPHALOWVOLATILITY30: "ind_nifty_Alpha_LowVol30list.csv", NIFTYBANK: "ind_niftybanklist.csv", NIFTYIT: "ind_niftyitlist.csv", NIFTYPHARMA: "ind_niftypharmalist.csv", NIFTYAUTO: "ind_niftyautolist.csv", NIFTYFMCG: "ind_niftyfmcglist.csv", NIFTYMETAL: "ind_niftymetallist.csv" };
+  NIFTYDIVIDENDOPPORTUNITIES50: "ind_niftydivopp50list.csv", NIFTYALPHALOWVOLATILITY30: "ind_nifty_Alpha_LowVol30list.csv", NIFTYBANK: "ind_niftybanklist.csv", NIFTYIT: "ind_niftyitlist.csv", NIFTYPHARMA: "ind_niftypharmalist.csv", NIFTYAUTO: "ind_niftyautolist.csv", NIFTYFMCG: "ind_niftyfmcglist.csv", NIFTYMETAL: "ind_niftymetallist.csv",
+  // sector files whose names do not follow the usual pattern
+  NIFTYPRIVATEBANK: "ind_nifty_privatebanklist.csv", NIFTYPVTBANK: "ind_nifty_privatebanklist.csv", NIFTYFINANCIALSERVICES: "ind_niftyfinancelist.csv", NIFTYFINSERVICE: "ind_niftyfinancelist.csv",
+  NIFTYPSUBANK: "ind_niftypsubanklist.csv", NIFTYREALTY: "ind_niftyrealtylist.csv", NIFTYMEDIA: "ind_niftymedialist.csv", NIFTYENERGY: "ind_niftyenergylist.csv", NIFTYINFRASTRUCTURE: "ind_niftyinfralist.csv", NIFTYINFRA: "ind_niftyinfralist.csv",
+  NIFTYPSE: "ind_niftypselist.csv", NIFTYCPSE: "ind_niftycpselist.csv", NIFTYMNC: "ind_niftymnclist.csv", NIFTYINDIACONSUMPTION: "ind_niftyconsumptionlist.csv", NIFTYCONSUMPTION: "ind_niftyconsumptionlist.csv", NIFTYCOMMODITIES: "ind_niftycommoditieslist.csv",
+  NIFTYOILGAS: "ind_niftyoilgaslist.csv", NIFTYOILANDGAS: "ind_niftyoilgaslist.csv", NIFTYHEALTHCAREINDEX: "ind_niftyhealthcarelist.csv", NIFTYHEALTHCARE: "ind_niftyhealthcarelist.csv", NIFTYCONSUMERDURABLES: "ind_niftyconsumerdurableslist.csv", NIFTYSERVICESSECTOR: "ind_niftyservicelist.csv" };
 const NIFTYINDICES_BASE = () => (process.env.NIFTYINDICES_BASE || "https://www.niftyindices.com").replace(/\/+$/, "");
 const idxCsvUrls = name => {
   const words = String(name).trim().split(/[\s-]+/).filter(Boolean);
   const camel = words.map((w, i) => (i === 0 ? w.toLowerCase() : /^[A-Za-z]/.test(w) ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : w)).join("");
   const lower = words.join("").toLowerCase();
-  const files = [...new Set([IDX_FILES[normIndex(name)], `ind_${camel}_list.csv`, `ind_${camel}list.csv`, `ind_${lower}list.csv`, `ind_${lower}_list.csv`].filter(Boolean))];
+  const rest = lower.replace(/^nifty/, ""); // some files are named ind_nifty_<rest>list.csv (Nifty Private Bank)
+  const files = [...new Set([IDX_FILES[normIndex(name)], `ind_${camel}_list.csv`, `ind_${camel}list.csv`, `ind_${lower}list.csv`, `ind_${lower}_list.csv`, rest ? `ind_nifty_${rest}list.csv` : null].filter(Boolean))];
   return [...files.map(f => `${NIFTYINDICES_BASE()}/IndexConstituent/${f}`), ...files.map(f => `${NSE_ARCHIVE_BASE()}/content/indices/${f}`)];
 };
 // Prices for a constituents file: the live store, then NSE's daily closes for the whole market (last ~5 weeks), then saved history
@@ -3718,6 +4040,12 @@ async function aiTool(name, input = {}) {
     const v = await mfReview();
     return { funds: v.rows.map(r => ({ name: r.name, category: r.category, call: r.verdict, lean: r.lean, sharePct: r.share, returns: r.stats ? { y1: r.stats.ret1y, y3: r.stats.ret3y, y5: r.stats.ret5y, fromHigh: r.stats.fromHigh } : null, index: r.benchLabel, indexReturns: r.benchStats, reasons: r.reasons.map(x => x.text) })), overlapPairs: v.pairs, bulkNow: v.bulkNow.map(b => b.name), notes: v.notes };
   }
+  if (name === "chart_read") {
+    if (!sym) return { error: "symbol needed" };
+    const bars = splitAdjust(await eodBars(sym)); if (bars.length < 30) return { symbol: sym, error: "Not enough daily price history saved for this stock (it needs about 30 sessions; Stock screens keep it for liquid NSE stocks)." };
+    const lc = await leaderContext().catch(() => null), facts = chartFacts(bars, { nifty: lc?.nifty3m ?? null }), sec = lc?.members?.get(sym) || null;
+    return { symbol: sym, ...facts, leadingSector: sec, leadingSectors: lc?.sectors.map(s => `${s.name} ${s.m3}% (3 months)`) || [], note: "Closing prices only (no intraday). Levels are zones, not exact prices." };
+  }
   if (name === "swing_ideas") {
     const x = await swingIdeas(), want = input.setup && input.setup !== "any" ? input.setup : null;
     return { ideas: x.ideas.filter(i => !want || i.setup === want).slice(0, 12).map(i => ({ symbol: i.symbol, setup: i.label || i.setup, entry: `${i.entryLow ?? i.entry}-${i.entryHigh ?? i.entry}`, stop: i.stop, t1: i.t1, t2: i.t2, score: i.score, verdict: i.verdict, rsi: i.snap?.rsi, rs3m: i.snap?.rs3m, watching: i.watching })), trackRecord: x.track?.summary || null, scannedAt: x.scan?.lastRun || null };
@@ -3851,7 +4179,7 @@ async function syncedMutualFunds() {
     if (!Number.isFinite(f.avgNav) && Number.isFinite(f.invested) && f.units > 0) f.avgNav = Math.round(f.invested / f.units * 1e4) / 1e4;
     add(f, `${userId}:${f.isin}:${f.folio || ""}`, userId, acct.label || userId, acct.mfSyncedAt || acct.syncedAt, { source: "sync" });
   }
-  for (const f of await importedFunds(synced)) if (!f.duplicate) add(f, `import:${f.id}`, "import", f.source === "manual" ? "Added by hand" : f.source === "cas" ? "CAS statement" : "Imported file", f.importedAt, { source: f.source });
+  for (const f of await importedFunds(synced)) if (!f.duplicate) add(f, `import:${f.id}`, "import", f.source === "manual" ? "Added by hand" : f.source === "cas" ? `CAS statement${f.owner ? ` · ${f.owner}` : ""}` : "Imported file", f.importedAt, { source: f.source, owner: f.owner || null });
   return out.sort((a, b) => (b.value || 0) - (a.value || 0));
 }
 async function networthView() {
@@ -3869,7 +4197,7 @@ async function networthView() {
   let intl;
   try { intl = (await usHoldings()).rows.filter(r => Number.isFinite(r.valueInr)).map(r => ({ key: r.key, name: `${r.name}${r.symbol && r.symbol !== r.name ? ` (${r.symbol})` : ""} · ${r.account}`, value: Math.round(r.valueInr), invested: Number.isFinite(r.investedInr) ? Math.round(r.investedInr) : null, syncedAt: r.priceDate || r.syncedAt })); }
   catch { intl = accts.flatMap(([id, a]) => (a.us || []).map((u, i) => ({ key: `${id}:${u.symbol || i}`, name: `${u.name}${u.symbol ? ` (${u.symbol})` : ""} · ${a.label || id}`, value: u.value, invested: u.invested, syncedAt: a.syncedAt }))); }
-  const nw = buildNetworth({ stocks, intl, mf: mf.map(f => ({ key: f.key, name: f.name, value: f.value, invested: f.invested, syncedAt: f.syncedAt, fundId: f.fundId, isin: f.isin, owner: holderOfAcc[f.account] || null })), items });
+  const nw = buildNetworth({ stocks, intl, mf: mf.map(f => ({ key: f.key, name: f.name, value: f.value, invested: f.invested, syncedAt: f.syncedAt, fundId: f.fundId, isin: f.isin, owner: f.owner || holderOfAcc[f.account] || null })), items });
   // Look-through uses synced funds plus hand-entered funds that are linked to an X-ray portfolio.
   const xray = new Map(xrFile.funds.map(f => [f.id, { name: f.name, holdings: f.holdings }]));
   const fundsForLook = [...mf.map(f => ({ key: f.key, name: f.name, value: f.value, fundId: f.fundId })), ...items.filter(i => i.category === "mf").map(i => ({ key: `manual:${i.id}`, name: i.name, value: i.value, fundId: i.fundId }))];
@@ -4378,20 +4706,7 @@ async function appHandler(req, res, url) {
         // status, which logs in by itself when the saved details allow it.
         if (op === "settings") { const body = await readBody(req); await client.saveSettings({ values: body.values || {}, clear: Array.isArray(body.clear) ? body.clear : [] }); return reply(res, 200, await client.status()); }
         const { label } = await readBody(req);
-        const profile = await client.profile(); if (!profile?.userId) throw new Error(`${client.name} did not return a client id for this login.`);
-        const got = await client.holdings(), priceNote = got.priceNote; let holdings = got.holdings;
-        // INDmoney may name a stock without its NSE symbol: match it against the listed-companies list by name.
-        let unmatched = [];
-        if (got.unresolved?.length) {
-          const master = (await scripMaster()).list, norm = x => String(x).toLowerCase().replace(/\b(ltd|limited|the|india|co)\b|[^a-z0-9]/g, "");
-          for (const u of got.unresolved) { const hit = searchMaster(master, u.name, 5).find(m => norm(m.name) === norm(u.name)) || searchMaster(master, u.name, 1)[0]; const h = hit && makeHolding({ symbol: hit.symbol, exchange: hit.exchange, isin: u.isin, qty: u.qty, avg: u.avg, last: u.last }); if (h?.qty > 0) holdings.push(h); else unmatched.push(u.name); }
-        }
-        const key = `${client.id}:${profile.userId}`, store = await readJson(U.kiteHoldingsFile, { accounts: {} }); store.accounts ||= {};
-        const prev = store.accounts[key];
-        const extra = got.mf || got.us ? { mf: got.mf || [], mfSyncedAt: new Date().toISOString(), us: got.us || [], otherAssets: (got.other || []).slice(0, 50), unmatched } : {};
-        store.accounts[key] = { ...extra, broker: client.id, via: viaMcp(op) ? "mcp" : "api", clientId: profile.userId, label: String(label || "").trim().slice(0, 60) || prev?.label || `${client.name} - ${profile.name || profile.userId}`, name: profile.name || null, syncedAt: new Date().toISOString(), priceNote: priceNote || null, holdings };
-        await writeJson(U.kiteHoldingsFile, store);
-        console.log(`[${client.id}] Synced ${holdings.length} holding(s) for ${profile.userId}${viaMcp(op) ? " via MCP" : ""}.${priceNote ? ` ${priceNote}` : ""}`);
+        await syncBrokerAccount(client, { label, viaMcpFlag: viaMcp(op) });
         return reply(res, 200, await kiteHoldingsView());
       } catch (e) { return fail(e); }
     }
@@ -5003,6 +5318,10 @@ async function appHandler(req, res, url) {
       } catch (e) { return reply(res, 400, { message: e.message }); }
     }
     if (url.pathname === "/api/buckets" && req.method === "GET") return reply(res, 200, await bucketsPage());
+    if (url.pathname === "/api/buckets/path" && req.method === "POST") {
+      try { const b = await readBody(req); await withUserLock(async () => { const prev = await readJson(pathFile(), {}); await writeJson(pathFile(), sanitizePath(b, prev)); }); return reply(res, 200, await bucketsPage()); }
+      catch (e) { return reply(res, 400, { message: e.message }); }
+    }
     if (url.pathname === "/api/buckets/save" && req.method === "POST") {
       const b = await readBody(req);
       try { await withUserLock(async () => { const prev = await readJson(bucketsFile(), {}); await writeJson(bucketsFile(), sanitizeBucketPlan(b, prev)); if ("age" in b || "retireAge" in b) { const f = await readJson(fireFile(), {}); await writeJson(fireFile(), sanitizeFirePlan({ ...("age" in b ? { age: b.age } : {}), ...("retireAge" in b ? { retireAge: b.retireAge } : {}) }, f)); } }); return reply(res, 200, await bucketsPage()); }
@@ -5122,6 +5441,101 @@ async function appHandler(req, res, url) {
     }
     if (url.pathname === "/api/mf/review" && req.method === "GET") return reply(res, 200, await mfReview());
     if (url.pathname === "/api/mf/review/settings" && req.method === "POST") { const b = await readBody(req); await withUserLock(async () => { const cur = await readJson(mfReviewFile(), {}); await writeJson(mfReviewFile(), { ...cur, alerts: !!b.alerts }); }); return reply(res, 200, { ok: true, alerts: !!b.alerts }); }
+    if (url.pathname === "/api/holdings/refresh" && req.method === "POST") {
+      // ⟳ on the Holdings page. { account: "all" | id } → sync those accounts from the broker, fetch fresh prices for
+      // what they hold, and queue a valuation refresh for those stocks (in the background). { symbol } → one stock:
+      // its price now and, when it is on the watchlist, its valuation.
+      try {
+        const b = await readBody(req), stocks = await readWatchlist(), onList = new Map(stocks.filter(x => symOf(x)).map(x => [symOf(x), x]));
+        if (b.symbol) {
+          const sym = String(b.symbol).trim().toUpperCase(); if (!/^[A-Z0-9&-]{1,20}$/.test(sym)) return reply(res, 400, { message: "Which stock?" });
+          const st = onList.get(sym), ex = st?.exchange || "NSE";
+          const [q, f] = await Promise.all([livePrices([{ symbol: sym, exchange: ex, last: st?.price }], 0, { budgetMs: 12000 }).catch(() => null), st ? runFundamentalsFetch([st], true, "auto").catch(e => [{ error: e.message }]) : null]);
+          await syncLivePrices().catch(() => {});
+          const got = livePriceCache.get(`${ex}:${sym}`), valuation = f ? (f[0]?.entry ? "updated" : f[0]?.rateLimited || f[0]?.retryLater ? "busy" : "failed") : "not on watchlist";
+          return reply(res, 200, { ...(await kiteHoldingsView()), refreshed: { symbol: sym, price: got?.price ?? null, priceAt: got?.at ? new Date(got.at).toISOString() : null, source: got?.source || null, valuation } });
+        }
+        const all = await holdAccounts(), scope = !b.account || b.account === "all" ? all : all.filter(a => a.id === b.account);
+        if (!scope.length) return reply(res, 400, { message: "That account isn't here any more." });
+        const synced = [];
+        for (const a of scope) synced.push(await Promise.race([syncStoredAccount(a), new Promise(r => setTimeout(() => r({ id: a.id, label: a.label, ok: false, error: "the broker took too long: try again" }), 30e3).unref())]));
+        const after = await holdAccounts(), held = new Map();
+        for (const a of after.filter(x => scope.some(s => s.id === x.id))) for (const h of a.holdings) if (h.symbol && h.qty > 0) held.set(h.symbol, { symbol: h.symbol, exchange: h.exchange === "BSE" ? "BSE" : "NSE", last: h.lastPrice });
+        const t0 = Date.now(); await livePrices([...held.values()], 0, { budgetMs: 15000 }).catch(() => null); await syncLivePrices().catch(() => {});
+        const priced = [...held.values()].filter(h => (livePriceCache.get(`${h.exchange}:${h.symbol}`)?.at || 0) >= t0).length;
+        const toValue = [...held.keys()].filter(sym => onList.has(sym)), rv = b.valuations !== false && toValue.length ? queueRevalue(toValue) : { queued: 0 };
+        holdIndexDirty = true;
+        return reply(res, 200, { ...(await kiteHoldingsView()), refreshed: { synced, prices: { asked: held.size, got: priced }, valuationsQueued: rv.queued, valuationsBusy: !!rv.busy } });
+      } catch (e) { return reply(res, 400, { message: e.message }); }
+    }
+    if (url.pathname === "/api/holdalerts" || url.pathname.startsWith("/api/holdalerts/")) { // profit / loss alerts on holdings, per account
+      const op = url.pathname.slice("/api/holdalerts".length).replace(/^\//, "");
+      try {
+        if (req.method === "GET" && !op) return reply(res, 200, await holdAlertsView());
+        if (req.method !== "POST") return reply(res, 404, { message: "Unknown operation." });
+        const b = await readBody(req);
+        if (op === "save") {
+          const ids = (await holdAccounts()).map(a => a.id);
+          await withUserLock(async () => {
+            const st = await readJson(holdAlertsFile(), { rules: [], fired: {} }); st.rules ||= [];
+            const prev = b.id ? st.rules.find(r => r.id === b.id) : null; if (b.id && !prev) throw new Error("That alert was removed.");
+            if (!prev && st.rules.length >= 30) throw new Error("At most 30 holding alerts.");
+            const r = sanitizeHoldRule(b, prev, ids); st.rules = prev ? st.rules.map(x => (x.id === r.id ? r : x)) : [...st.rules, r];
+            await writeJson(holdAlertsFile(), st);
+          });
+          await runHoldAlerts({ quiet: true }); holdIndexDirty = true; loadHoldIndex().catch(() => {});
+          return reply(res, 200, await holdAlertsView());
+        }
+        if (op === "delete" || op === "toggle") {
+          await withUserLock(async () => {
+            const st = await readJson(holdAlertsFile(), { rules: [], fired: {} });
+            if (op === "delete") { st.rules = (st.rules || []).filter(r => r.id !== b.id); st.fired = Object.fromEntries(Object.entries(st.fired || {}).filter(([k]) => !k.startsWith(`${b.id}|`))); }
+            else st.rules = (st.rules || []).map(r => (r.id === b.id ? { ...r, active: !!b.active } : r));
+            await writeJson(holdAlertsFile(), st);
+          });
+          if (op === "toggle" && b.active) await runHoldAlerts({ quiet: true });
+          holdIndexDirty = true; loadHoldIndex().catch(() => {});
+          return reply(res, 200, await holdAlertsView());
+        }
+        if (op === "settings") { await withUserLock(async () => { const st = await readJson(holdAlertsFile(), { rules: [] }); st.autoSync = b.autoSync !== false; await writeJson(holdAlertsFile(), st); }); return reply(res, 200, await holdAlertsView()); }
+        if (op === "refresh") { const synced = await refreshHoldAccounts({ force: true }); const r = await runHoldAlerts(); return reply(res, 200, { ...(await holdAlertsView()), synced, fired: r.events.length }); }
+        return reply(res, 404, { message: "Unknown operation." });
+      } catch (e) { return reply(res, 400, { message: e.message }); }
+    }
+    if (url.pathname === "/api/mf/mail" || url.pathname.startsWith("/api/mf/mail/")) { // CAS statements picked up from your mailbox
+      const op = url.pathname.slice("/api/mf/mail".length).replace(/^\//, "");
+      try {
+        const pub = async () => casMailPublic(await readJson(casMailFile(), {}), await readJson(casMailStateFile(), {}));
+        if (req.method === "GET" && !op) return reply(res, 200, await pub());
+        if (req.method !== "POST") return reply(res, 404, { message: "Unknown operation." });
+        const b = await readBody(req);
+        if (op === "save") {
+          await withUserLock(async () => {
+            const c = await readJson(casMailFile(), {}), user = String(b.user ?? c.user ?? "").trim().toLowerCase();
+            if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(user)) throw new Error("Enter the e-mail address your CAS statements come to.");
+            const host = String(b.host || "").trim() || CAS_MAIL_HOSTS[user.split("@")[1]] || c.host || "";
+            if (!host) throw new Error("Enter the mail server (IMAP), e.g. imap.yourcompany.com.");
+            const port = Number(b.port) || 993; if (!(port > 0 && port < 65536)) throw new Error("Port: a number such as 993.");
+            const pass = String(b.pass || "").trim() || c.pass; if (!pass) throw new Error("Enter an app password for this mailbox.");
+            const old = new Map((c.people || []).map(p => [String(p.name).toLowerCase(), p.password]));
+            const people = (Array.isArray(b.people) ? b.people : []).map(p => ({ name: String(p.name || "").trim().slice(0, 40), password: String(p.password || "").trim() })).filter(p => p.name)
+              .map(p => ({ name: p.name, password: p.password ? (/^[a-z]{5}\d{4}[a-z]$/i.test(p.password) ? p.password.toUpperCase() : p.password).slice(0, 64) : old.get(p.name.toLowerCase()) || "" })).slice(0, 6);
+            if (!people.length) throw new Error("Add at least one person with their CAS password (usually the PAN in capitals).");
+            const secure = !(b.plainLocal === true && /^(127\.0\.0\.1|localhost)$/.test(host)); // plain IMAP only to a server on this machine (tests)
+            await writeJson(casMailFile(), { on: b.on !== false, host, port, secure, user, pass, folder: String(b.folder || "").trim().slice(0, 80) || "INBOX", people });
+            const stt = await readJson(casMailStateFile(), {}); if (c.user && c.user !== user) { stt.lastUid = 0; stt.uidValidity = 0; stt.lastRun = null; }
+            stt.watchUntil = new Date(Date.now() + 6 * 3600e3).toISOString(); await writeJson(casMailStateFile(), stt);
+          });
+          const r = await casMailRun({ reason: "saved" });
+          return reply(res, 200, { ...(await pub()), result: r });
+        }
+        if (op === "run") { const r = await casMailRun({ reason: "manual" }); return reply(res, 200, { ...(await pub()), result: r }); }
+        if (op === "watch") { await withUserLock(async () => { const stt = await readJson(casMailStateFile(), {}); stt.watchUntil = new Date(Date.now() + 6 * 3600e3).toISOString(); await writeJson(casMailStateFile(), stt); }); return reply(res, 200, await pub()); }
+        if (op === "off") { await withUserLock(async () => { const c = await readJson(casMailFile(), {}); if (c.user) await writeJson(casMailFile(), { ...c, on: !!b.on }); }); return reply(res, 200, await pub()); }
+        if (op === "forget") { await withUserLock(async () => { await writeJson(casMailFile(), {}); await writeJson(casMailStateFile(), {}); }); return reply(res, 200, await pub()); }
+        return reply(res, 404, { message: "Unknown operation." });
+      } catch (e) { return reply(res, 400, { message: e.message }); }
+    }
     if (url.pathname === "/api/mf" || url.pathname.startsWith("/api/mf/")) { // mutual funds outside Zerodha Coin: CAS / CSV import, by hand
       const op = url.pathname.slice("/api/mf".length).replace(/^\//, "");
       try {
@@ -5137,10 +5551,10 @@ async function appHandler(req, res, url) {
         const b = await readBody(req), st = await readJson(otherFile(), {}); st.mf ||= [];
         let notice = null; const now = new Date().toISOString();
         if (op === "import") {
-          let funds = [], source = "csv", statementTo = null;
+          let funds = [], source = "csv", statementTo = null, casPan = null;
           const buf = b.data ? Buffer.from(String(b.data), "base64") : null; if (buf && buf.length > 20e6) throw new Error("File is larger than 20 MB.");
           if (buf && buf.subarray(0, 5).toString("latin1") === "%PDF-") {
-            try { const r = parseCas(await pdfLines(buf, String(b.password || "").trim())); funds = r.funds; statementTo = r.statementTo; source = "cas"; }
+            try { const r = parseCas(await pdfLines(buf, String(b.password || "").trim())); funds = r.funds; statementTo = r.statementTo; casPan = r.pan; source = "cas"; }
             catch (e) { if (e.needPassword) return reply(res, 400, { message: e.message, needPassword: true }); throw e; }
             if (!funds.length) throw new Error("No fund balances found in that PDF. Use the CAMS / KFintech Consolidated Account Statement (CAS), detailed or summary.");
           } else {
@@ -5149,16 +5563,8 @@ async function appHandler(req, res, url) {
             const amfi = await amfiNav({ wait: true });
             funds = rows.map(r => { const isin = r.isin || searchAmfi(amfi, r.name, 1)[0]?.isin || null; return { isin, name: r.name || amfi[isin]?.[3] || isin, folio: r.folio, units: r.units, cost: r.cost, nav: null, navDate: null, value: null }; });
           }
-          const newIds = new Set(), keep = st.mf.filter(f => source === "cas" ? f.source !== "cas" : true); // a new CAS replaces the last one (it is the full picture)
-          for (const f of funds) {
-            const ex = keep.find(x => x.isin && x.isin === f.isin && (x.folio || "") === (f.folio || "") && x.source !== "manual");
-            const row = { id: ex?.id || crypto.randomUUID().slice(0, 8), source, isin: f.isin, name: f.name, amc: f.amc || null, folio: f.folio || null, units: f.units, cost: f.cost ?? null, nav: f.nav ?? null, navDate: f.navDate || null, value: f.value ?? null, registrar: f.registrar || null, importedAt: now, statementTo };
-            if (ex) Object.assign(ex, row); else keep.push(row);
-            newIds.add(row.id);
-          }
-          st.mf = keep.slice(0, 300);
-          await writeJson(otherFile(), st);
-          const v = await view(), dup = v.duplicates.filter(d => newIds.has(d.id)).length;
+          const r = await saveImportedFunds(st, funds, { source, statementTo, pan: casPan, now });
+          const v = await view(), dup = v.duplicates.filter(d => r.ids.has(d.id)).length;
           notice = `${funds.length} fund${funds.length === 1 ? "" : "s"} imported${source === "cas" ? " from your CAS" : ""}.${dup ? ` ${dup === 1 ? "One is" : `${dup} are`} already in a broker sync (Zerodha / INDmoney), so ${dup === 1 ? "it is" : "they are"} counted once.` : ""}`;
           return reply(res, 200, { ...v, notice });
         }
@@ -5471,7 +5877,7 @@ async function appHandler(req, res, url) {
       const op = url.pathname.slice("/api/notify".length).replace(/^\//, "");
       try {
         const cfg = await readJson(U.notifyFile, {}), t = cfg.telegram || {};
-        const pub = c => { const x = c.telegram || {}; return { digest: { morning: !!c.digest?.morning, evening: !!c.digest?.evening }, telegram: { connected: !!(x.token && x.chatId), enabled: !!x.enabled, token: maskToken(x.token), bot: x.bot || null, chat: x.chatLabel || null, scope: x.scope || "all" }, lastSent: c.lastSent || null, lastError: c.lastError || null, lastErrorAt: c.lastErrorAt || null }; };
+        const pub = c => { const x = c.telegram || {}; return { digest: { morning: !!c.digest?.morning, evening: !!c.digest?.evening }, setups: sanitizeSetups({}, c.setups || {}), telegram: { connected: !!(x.token && x.chatId), enabled: !!x.enabled, token: maskToken(x.token), bot: x.bot || null, chat: x.chatLabel || null, scope: x.scope || "all" }, lastSent: c.lastSent || null, lastError: c.lastError || null, lastErrorAt: c.lastErrorAt || null }; };
         if (req.method === "GET" && !op) return reply(res, 200, pub(cfg));
         if (req.method !== "POST") return reply(res, 404, { message: "Unknown notify operation." });
         const b = await readBody(req);
@@ -5483,7 +5889,7 @@ async function appHandler(req, res, url) {
           cfg.lastError = null;
         } else if (op === "settings") { if (!t.token) throw new Error("Connect a bot first."); cfg.telegram = { ...t, enabled: b.enabled !== false, scope: b.scope === "swing" ? "swing" : "all" }; }
         else if (op === "test") { if (!t.token || !t.chatId) throw new Error("Connect a bot first."); await sendTelegram(t.token, t.chatId, "🔔 <b>Test alert</b> from Equity Watchlist. Phone alerts are working."); cfg.lastSent = new Date().toISOString(); cfg.lastError = null; }
-        else if (op === "digest") cfg.digest = { morning: !!b.morning, evening: !!b.evening };
+        else if (op === "digest") { cfg.digest = { morning: !!b.morning, evening: !!b.evening }; if (b.setups) cfg.setups = sanitizeSetups(b.setups, cfg.setups || {}); }
         else if (op === "digest-test") { await writeJson(U.notifyFile, cfg, { mode: 0o600 }); const html = await sendDigest(b.kind === "evening" ? "evening" : "morning"); return reply(res, 200, { ...pub(cfg), sent: html }); }
         else if (op === "disconnect") delete cfg.telegram;
         else return reply(res, 404, { message: "Unknown notify operation." });
@@ -5884,18 +6290,90 @@ const sameSite = req => {
   const o = req.headers.origin; if (!o) return true;
   try { const h = new URL(o).host; return h === req.headers.host || o === PUBLIC_URL || h === `localhost:${port}` || h === `127.0.0.1:${port}`; } catch { return false; }
 };
+// ---- single sign-on settings (secrets sealed in data/auth/signup.json) and the sign-ins in flight ----
+const SSO_IDS = Object.keys(sso.PROVIDERS), ssoPending = new Map();
+// The app's own address for links that leave it (invites, provider redirects): PUBLIC_URL, else the address in use
+const baseOf = req => process.env.PUBLIC_URL ? PUBLIC_URL : `${isHttps(req) ? "https" : "http"}://${String(req.headers.host || "").replace(/[^\w.:[\]-]/g, "") || `localhost:${port}`}`;
+const ssoRedirect = (id, req) => `${baseOf(req)}/api/auth/sso/${id}/callback`;
+function ssoConfig(id) {
+  const c = auth.signupSettings().sso?.[id]; if (!c?.on || !c.clientId) return null;
+  const open = v => { try { return v ? openText(v) : ""; } catch { return ""; } };
+  return { ...c, clientSecret: open(c.secretSealed), privateKey: open(c.keySealed) };
+}
+const ssoEnabled = () => SSO_IDS.filter(id => ssoConfig(id)).map(id => ({ id, label: sso.providerLabel(id, ssoConfig(id)) }));
+function ssoSettingsPublic(req) {
+  const all = auth.signupSettings().sso || {};
+  return Object.fromEntries(SSO_IDS.map(id => { const c = all[id] || {}; return [id, { on: !!c.on, clientId: c.clientId || "", hasSecret: !!c.secretSealed, hasKey: !!c.keySealed, tenant: c.tenant || "", issuer: c.issuer || "", name: c.name || "", teamId: c.teamId || "", keyId: c.keyId || "", redirectUri: ssoRedirect(id, req), console: sso.PROVIDERS[id].console, label: sso.providerLabel(id, c) }]; }));
+}
+async function saveSsoProvider(b) {
+  const id = String(b.id || ""); if (!SSO_IDS.includes(id)) throw Object.assign(new Error("Unknown provider."), { status: 400 });
+  const all = { ...(auth.signupSettings().sso || {}) }, c = { ...(all[id] || {}) }, t = (v, n = 300) => String(v ?? "").trim().slice(0, n);
+  if (b.clientId !== undefined) c.clientId = t(b.clientId);
+  if (b.clientSecret) c.secretSealed = sealText(t(b.clientSecret, 2000));
+  if (b.privateKey) { const k = String(b.privateKey).trim(); try { nodeCrypto.createPrivateKey(k); } catch { throw Object.assign(new Error("That is not a valid .p8 private key (paste the whole file, BEGIN/END lines included)."), { status: 400 }); } c.keySealed = sealText(k); }
+  for (const k of ["tenant", "name", "teamId", "keyId"]) if (b[k] !== undefined) c[k] = t(b[k], 80);
+  if (b.issuer !== undefined) { const iss = t(b.issuer).replace(/\/+$/, ""); if (iss && !/^https:\/\/|^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(iss)) throw Object.assign(new Error("Issuer: the provider's https address, e.g. https://auth.example.com/realms/home"), { status: 400 }); c.issuer = iss; }
+  if (b.on !== undefined) c.on = !!b.on;
+  if (b.clear) { delete all[id]; await auth.saveSignupSettings({ sso: all }); return { ok: true }; }
+  if (c.on) {
+    if (!c.clientId) throw Object.assign(new Error("Enter the client ID first."), { status: 400 });
+    if (id === "apple" && !(c.teamId && c.keyId && c.keySealed)) throw Object.assign(new Error("Apple needs the Team ID, Key ID and the .p8 key."), { status: 400 });
+    if (id === "oidc" && !c.issuer) throw Object.assign(new Error("Enter the issuer address."), { status: 400 });
+    if ((id === "google" || id === "microsoft" || id === "oidc") && !c.secretSealed) throw Object.assign(new Error("Enter the client secret."), { status: 400 });
+  }
+  all[id] = c; await auth.saveSignupSettings({ sso: all });
+  // check the provider answers (it is fine to save while offline: the sign-in button says so if it can't reach it)
+  let reach = null; if (c.on) { try { sso.clearSsoCache(); await sso.discover(id, c); reach = { ok: true }; } catch (e) { reach = { ok: false, message: e.message }; } }
+  return { ok: true, reach };
+}
+async function readForm(req) { let text = ""; for await (const chunk of req) { text += chunk; if (text.length > 64 * 1024) throw Object.assign(new Error("Request is too large."), { status: 413 }); } return Object.fromEntries(new URLSearchParams(text)); }
 async function serveFile(res, name, req) { return sendStatic(req, res, path.join(root, "public", name), types[path.extname(name)]); }
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://app.local"), p = url.pathname, secure = isHttps(req), meta = { addr: clientAddr(req), ua: req.headers["user-agent"], place: placeOf(req) };
   res.acceptsGzip = /gzip/.test(String(req.headers["accept-encoding"] || ""));
   secHeaders(res, secure);
-  if (req.method !== "GET" && req.method !== "HEAD" && !sameSite(req)) return reply(res, 403, { message: "Blocked: requests that change data must come from this app's own page." });
+  if (req.method !== "GET" && req.method !== "HEAD" && !sameSite(req) && !/^\/api\/auth\/sso\/[a-z]+\/callback$/.test(p)) return reply(res, 403, { message: "Blocked: requests that change data must come from this app's own page." });
   try {
     const signIn = async ({ user, token }) => { res.setHeader("Set-Cookie", auth.cookie(token, { secure })); return reply(res, 200, { user: publicUser(user) }); };
     const fail = e => reply(res, e.status || 500, { message: e.message, ...(e.needCode ? { needCode: true } : {}) });
     // Load-balancer / uptime check: public, reveals nothing.
     if (p === "/healthz") { const db = await pingStorage(); return reply(res, db ? 200 : 503, { ok: db }); }
-    if (p === "/api/auth/state" && req.method === "GET") return reply(res, 200, { needsSetup: auth.needsSetup(), user: publicUser(auth.userFor(req.headers.cookie)) });
+    if (p === "/api/auth/state" && req.method === "GET") return reply(res, 200, { needsSetup: auth.needsSetup(), user: publicUser(auth.userFor(req.headers.cookie)), signup: auth.signupState(url.searchParams.get("invite")), providers: ssoEnabled() });
+    if (p === "/api/auth/signup" && req.method === "POST") {
+      try { const r = await auth.signUp(await readBody(req), meta); console.log(`[auth] Account "${r.user.username}" signed up${r.pending ? " (waiting for approval)" : ""}.`); if (r.pending) return reply(res, 200, { pending: true }); return signIn(r); } catch (e) { return fail(e); }
+    }
+    if (p === "/api/auth/sso/code" && req.method === "POST") { try { const b = await readBody(req); return signIn(await auth.ssoSecondStep(b.ticket, b.code, meta)); } catch (e) { return fail(e); } }
+    const ssoM = p.match(/^\/api\/auth\/sso\/([a-z]+)\/(start|callback)$/);
+    if (ssoM && SSO_IDS.includes(ssoM[1])) {
+      const [, id, step] = ssoM, cfg = ssoConfig(id), back = (to) => { res.writeHead(302, { Location: to, "Cache-Control": "no-store" }); return res.end(); };
+      if (step === "start" && req.method === "GET") {
+        const mode = ["signin", "signup", "link"].includes(url.searchParams.get("mode")) ? url.searchParams.get("mode") : "signin", invite = url.searchParams.get("invite") || null;
+        const err = m => back(mode === "link" ? `/?sso_error=${encodeURIComponent(m)}` : `/login?sso_error=${encodeURIComponent(m)}${invite ? `&invite=${encodeURIComponent(invite)}` : ""}`);
+        if (!cfg) return err(`${sso.providerLabel(id)} sign-in is not set up on this app.`);
+        const linkUid = mode === "link" ? auth.userFor(req.headers.cookie)?.id : null; if (mode === "link" && !linkUid) return back("/login");
+        try {
+          const st = await sso.start(id, cfg, { redirectUri: ssoRedirect(id, req) });
+          for (const [k, v] of ssoPending) if (Date.now() - v.at > 10 * 60e3) ssoPending.delete(k);
+          if (ssoPending.size > 500) ssoPending.delete(ssoPending.keys().next().value);
+          ssoPending.set(st.state, { ...st.pending, mode, invite, linkUid });
+          return back(st.url);
+        } catch (e) { return err(`Could not reach ${sso.providerLabel(id, cfg)}: ${e.message}`); }
+      }
+      if (step === "callback" && (req.method === "GET" || req.method === "POST")) {
+        const params = req.method === "POST" ? await readForm(req).catch(() => ({})) : Object.fromEntries(url.searchParams), pend = ssoPending.get(params.state); ssoPending.delete(params.state);
+        const err = m => back(pend?.mode === "link" ? `/?sso_error=${encodeURIComponent(m)}` : `/login?sso_error=${encodeURIComponent(m)}${pend?.invite ? `&invite=${encodeURIComponent(pend.invite)}` : ""}`);
+        if (!cfg) return err("This sign-in method was switched off.");
+        try {
+          const ident = await sso.finish(id, cfg, params, pend);
+          const r = await auth.ssoSignIn({ ...ident, label: sso.providerLabel(id, cfg) }, { mode: pend.mode, invite: pend.invite, linkUid: pend.linkUid }, meta);
+          if (r.linked) return back(`/?sso=linked&provider=${id}`);
+          if (r.pending) return back("/login?pending=1");
+          if (r.ticket) return back(`/login?ticket=${encodeURIComponent(r.ticket)}&via=${encodeURIComponent(sso.providerLabel(id, cfg))}`);
+          console.log(`[auth] "${r.user.username}" ${r.created ? "signed up" : "signed in"} with ${sso.providerLabel(id, cfg)}.`);
+          res.setHeader("Set-Cookie", auth.cookie(r.token, { secure })); return back("/");
+        } catch (e) { return err(e.message); }
+      }
+    }
     if (p === "/api/auth/setup" && req.method === "POST") {
       try { const out = await auth.setup(await readBody(req), meta); await migrateLegacyData(out.user); console.log(`[auth] Owner account "${out.user.username}" created.`); return signIn(out); } catch (e) { return fail(e); }
     }
@@ -5917,15 +6395,21 @@ const server = http.createServer(async (req, res) => {
     }
     if (!user) {
       if (p.startsWith("/api/")) return reply(res, 401, { message: "Please sign in.", authRequired: true, signIn: true });
+      if (p === "/" && url.searchParams.get("invite")) { res.writeHead(302, { Location: `/login?invite=${encodeURIComponent(url.searchParams.get("invite"))}`, "Cache-Control": "no-store" }); return res.end(); }
       res.writeHead(302, { Location: "/login", "Cache-Control": "no-store" }); return res.end();
     }
     if (OWNER_ONLY.some(r => r.method === req.method && r.test(p)) && user.role !== "owner") return reply(res, 403, { message: "Only the app owner can do that." });
+    // The owner requires two-step sign-in: until it is on, only the account settings answer
+    if (p.startsWith("/api/") && !p.startsWith("/api/auth/") && auth.mustSetup2fa(user)) return reply(res, 403, { message: "Turn on two-step sign-in first: the app owner requires it for every account.", need2fa: true });
     if (p === "/api/storage" && req.method === "GET") return user.role === "owner" ? reply(res, 200, storageInfo()) : reply(res, 403, { message: "Owner only." });
     if (p.startsWith("/api/auth/")) {
       try {
         if (p === "/api/auth/activity" && req.method === "GET") return reply(res, 200, auth.activity(user, sess.key));
         if (p === "/api/auth/revoke" && req.method === "POST") { const b = await readBody(req); const n = await auth.revoke(user, sess.key, { id: b.id ? String(b.id).slice(0, 24) : null, others: !!b.others }); return reply(res, 200, { signedOut: n, ...auth.activity(user, sess.key) }); }
-        if (p === "/api/auth/me" && req.method === "GET") return reply(res, 200, { user: publicUser(user), seedDefault: user.role === "owner" });
+        if (p === "/api/auth/me" && req.method === "GET") return reply(res, 200, { user: publicUser(user), seedDefault: user.role === "owner", onboarding: user.onboarding || null, need2fa: auth.mustSetup2fa(user), require2fa: auth.signupSettings().require2fa });
+        if (p === "/api/auth/onboarding" && req.method === "POST") { const b = await readBody(req); return reply(res, 200, { onboarding: await auth.onboardingDone(user, b.step === "2fa" ? "2fa" : "tour") }); }
+        if (p === "/api/auth/methods" && req.method === "GET") return reply(res, 200, { hasPassword: !!user.hash, identities: publicUser(user).identities, providers: ssoEnabled(), username: user.username });
+        if (p === "/api/auth/methods/unlink" && req.method === "POST") { await auth.unlinkIdentity(user, String((await readBody(req)).provider || "")); return reply(res, 200, { hasPassword: !!user.hash, identities: publicUser(user).identities, providers: ssoEnabled() }); }
         if (p === "/api/auth/password" && req.method === "POST") {
           const b = await readBody(req); await auth.changePassword(user, { current: b.current, next: b.next });
           return signIn({ user, token: await auth.newSession(user, meta) });
@@ -5938,11 +6422,27 @@ const server = http.createServer(async (req, res) => {
         if (p === "/api/auth/security" && req.method === "GET") return reply(res, 200, { twoStep: auth.mfaStatus(user), secrets: secretsInfo(), https: secure, cookieSecure: secure, owner: user.role === "owner" });
         if (user.role !== "owner") return reply(res, 403, { message: "Only the app owner can manage accounts." });
         if (p === "/api/auth/users" && req.method === "GET") return reply(res, 200, { users: auth.allUsers() });
+        // sign-up: who may create an account, invite links, two-step requirement, single sign-on providers
+        if (p === "/api/auth/signup-settings" && req.method === "GET") { const st = auth.signupSettings(); return reply(res, 200, { mode: st.mode, require2fa: st.require2fa, providers: ssoSettingsPublic(req), invites: auth.invites(), pending: auth.allUsers().filter(u => u.pending), publicUrl: baseOf(req), publicUrlSet: !!process.env.PUBLIC_URL, https: /^https:/.test(baseOf(req)) }); }
+        if (p === "/api/auth/signup-settings" && req.method === "POST") {
+          const b = await readBody(req); let reach = null;
+          if (b.provider) reach = (await saveSsoProvider(b.provider)).reach;
+          if (b.mode !== undefined || b.require2fa !== undefined) {
+            if (b.require2fa === true && !user.mfa?.on) throw Object.assign(new Error("Turn on two-step sign-in for your own account first (Your account → Two-step sign-in)."), { status: 400 });
+            await auth.saveSignupSettings({ mode: b.mode, require2fa: b.require2fa });
+          }
+          console.log(`[auth] Sign-up settings changed by ${user.username}.`);
+          const st = auth.signupSettings(); return reply(res, 200, { mode: st.mode, require2fa: st.require2fa, providers: ssoSettingsPublic(req), invites: auth.invites(), pending: auth.allUsers().filter(u => u.pending), publicUrl: baseOf(req), publicUrlSet: !!process.env.PUBLIC_URL, https: /^https:/.test(baseOf(req)), reach });
+        }
+        if (p === "/api/auth/invites" && req.method === "POST") { const inv = await auth.createInvite(await readBody(req), user.username); return reply(res, 200, { invite: { ...inv, link: `${baseOf(req)}/login?invite=${inv.token}` }, invites: auth.invites() }); }
+        const invM = p.match(/^\/api\/auth\/invites\/([a-f0-9]{10})\/revoke$/);
+        if (invM && req.method === "POST") return reply(res, 200, { invites: await auth.revokeInvite(invM[1]) });
         if (p === "/api/auth/users" && req.method === "POST") { const u = await auth.createUser(await readBody(req)); console.log(`[auth] Account "${u.username}" created by ${user.username}.`); return reply(res, 200, { user: publicUser(u), users: auth.allUsers() }); }
-        const m = p.match(/^\/api\/auth\/users\/([a-f0-9]{16})\/(reset|disable|enable|remove|reset-2fa)$/);
+        const m = p.match(/^\/api\/auth\/users\/([a-f0-9]{16})\/(reset|disable|enable|remove|reset-2fa|approve)$/);
         if (m && req.method === "POST") {
           const [, id, op] = m;
           if (op === "reset") await auth.resetPassword(id, (await readBody(req)).password);
+          if (op === "approve") { const u = await auth.approve(id); console.log(`[auth] Account "${u.username}" approved by ${user.username}.`); }
           if (op === "reset-2fa") { await auth.mfaReset(id, user.username); console.log(`[auth] Two-step sign-in reset for account ${id} by ${user.username}.`); }
           if (op === "disable" || op === "enable") await auth.setDisabled(id, op === "disable");
           if (op === "remove") {

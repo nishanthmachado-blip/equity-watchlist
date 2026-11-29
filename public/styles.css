@@ -522,4 +522,4 @@ body.modal-open { overflow: hidden; }
 .val-detail h3 { margin: 12px 0 6px; }
 .val-detail ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .val-actions { margin-top: 14px; display: flex; gap: 10px; align-items: center; }
-
+.pf-refresh{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:8px 0 2px}

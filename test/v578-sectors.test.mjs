@@ -59,7 +59,7 @@ test("server: read the index history, rank sectors, list a sector's stocks, expo
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date()), days = weekdaysBack(today, 300).reverse().filter(d => d < today), idx = new Map(days.map((d, i) => [d, i]));
   const holiday = days[100];
   // indices: daily growth per session
-  const IDX = { "Nifty 50": 0.0004, "Nifty Pharma": 0.0012, "Nifty Bank": 0.0002, "Nifty IT": -0.0006, "Nifty Capital Markets": 0.002, "Nifty Midcap 150": 0.0008, "Nifty Alpha 50": 0.001 };
+  const IDX = { "Nifty 50": 0.0004, "Nifty Pharma": 0.0012, "Nifty Bank": 0.0002, "Nifty IT": -0.0006, "Nifty Capital Markets": 0.002, "Nifty Midcap 150": 0.0008, "Nifty Alpha 50": 0.001, "Nifty Private Bank": 0.0003 };
   const STK = { SUNPHARMA: 0.002, LUPIN: 0.001, CIPLA: -0.0005, "M&M": 0.0015, HDFCBANK: 0.0003, INFY: -0.001, TINYPHARMA: 0.001 };
   const ymd = d => { const [y, m, dd] = d.split("-"), mon = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][+m - 1]; return { ddmm: `${dd}${m}${y}`, label: `${dd}-${mon}-${y}`, nse: `${dd}-${m}-${y}` }; };
   const byDdmm = new Map(days.map(d => [ymd(d).ddmm, d])), hits = { idxFiles: 0, lists: [] };
@@ -75,6 +75,7 @@ test("server: read the index history, rank sectors, list a sector's stocks, expo
       rows.push(["India VIX", ymd(d).nse, 1, 1, 1, 14, 0, 0, 0, 0, "-", "-", "-"].join(","));
       res.writeHead(200, { "Content-Type": "text/csv" }); return res.end(rows.join("\n")); }
     if (/ind_niftypharmalist\.csv$/i.test(u.pathname)) { hits.lists.push("pharma"); res.writeHead(200, { "Content-Type": "text/csv" }); return res.end("Company Name,Industry,Symbol,Series,ISIN Code\nSun Pharma,Healthcare,SUNPHARMA,EQ,INE044A01036\nLupin Ltd,Healthcare,LUPIN,EQ,INE326A01037\nCipla Ltd,Healthcare,CIPLA,EQ,INE059A01026\nTiny Pharma,Healthcare,TINYPHARMA,EQ,INE000X01010\n"); }
+    if (/ind_nifty_privatebanklist\.csv$/i.test(u.pathname)) { hits.lists.push("pvtbank"); res.writeHead(200, { "Content-Type": "text/csv" }); return res.end("Company Name,Industry,Symbol,Series,ISIN Code\nHDFC Bank,Financial Services,HDFCBANK,EQ,INE040A01034\n"); }
     if (/ind_niftybanklist\.csv$/i.test(u.pathname)) { hits.lists.push("bank"); res.writeHead(200, { "Content-Type": "text/csv" }); return res.end("Company Name,Industry,Symbol,Series,ISIN Code\nHDFC Bank,Financial Services,HDFCBANK,EQ,INE040A01034\n"); }
     if (u.pathname.startsWith("/api/") || /list\.csv$/i.test(u.pathname)) { res.writeHead(404); return res.end("{}"); }
     res.writeHead(200, { "Content-Type": "text/html", "Set-Cookie": "nsit=x; Path=/" }); res.end("<html></html>");
@@ -97,13 +98,13 @@ test("server: read the index history, rank sectors, list a sector's stocks, expo
     const v = await until(async () => { const j = (await call("/api/sectors?period=m3", { cookie: me })).json; return { ok: j.days > 0 && !j.build.running, v: j }; });
     assert.equal(v.build.error, null, log.slice(-300)); assert.equal(v.days, days.length - 1, "one holiday"); assert.equal(v.asOf, days.at(-1)); assert.equal(hits.idxFiles, days.length - 1);
     // ranked by 3 months, best first; broad and strategy indices and India VIX are not in "Sectors & themes"
-    assert.deepEqual(v.rows.map(r => r.name), ["Nifty Capital Markets", "Nifty Pharma", "Nifty 50", "Nifty Bank", "Nifty IT"]);
+    assert.deepEqual(v.rows.map(r => r.name), ["Nifty Capital Markets", "Nifty Pharma", "Nifty 50", "Nifty Private Bank", "Nifty Bank", "Nifty IT"]);
     const ph = v.rows.find(r => r.name === "Nifty Pharma"), n50 = v.rows.find(r => r.name === "Nifty 50");
     assert.equal(ph.kind, "sector"); assert.equal(v.rows[0].kind, "theme"); assert.equal(n50.kind, "benchmark"); assert.equal(ph.pe, 31.5); assert.equal(ph.fromHigh, 0); assert.ok(ph.ret.y1 > ph.ret.m6 && ph.ret.m6 > ph.ret.m3 && ph.ret.m3 > 0);
     assert.equal(ph.rs.m3, Math.round((ph.ret.m3 - n50.ret.m3) * 100) / 100); assert.ok(v.nifty.ret.m3 > 0);
     assert.deepEqual((await call("/api/sectors?group=broad", { cookie: me })).json.rows.map(r => r.name), ["Nifty Midcap 150", "Nifty 50"]);
-    assert.equal((await call("/api/sectors?group=all", { cookie: me })).json.rows.length, 7);
-    assert.deepEqual((await call("/api/sectors?period=y1&sort=name&dir=asc", { cookie: me })).json.rows.map(r => r.name), ["Nifty 50", "Nifty Bank", "Nifty Capital Markets", "Nifty IT", "Nifty Pharma"]);
+    assert.equal((await call("/api/sectors?group=all", { cookie: me })).json.rows.length, 8);
+    assert.deepEqual((await call("/api/sectors?period=y1&sort=name&dir=asc", { cookie: me })).json.rows.map(r => r.name), ["Nifty 50", "Nifty Bank", "Nifty Capital Markets", "Nifty IT", "Nifty Pharma", "Nifty Private Bank"]);
     const since = (await call(`/api/sectors?period=custom&from=${days[200]}`, { cookie: me })).json; assert.equal(since.filter.period, "custom"); assert.ok(since.rows[0].ret.custom > 0);
     assert.equal((await call("/api/sectors?period=custom", { cookie: me })).json.filter.period, "m3", "custom without a date falls back");
     // a sector's stocks: its list from niftyindices, returns from the saved bars, ranked; a stock without history is named
@@ -112,6 +113,9 @@ test("server: read the index history, rank sectors, list a sector's stocks, expo
     assert.equal(s.rows[0].name, "Sun Pharma"); assert.ok(s.rows[0].rs.m3 > 0 && s.rows[0].vsSector.m3 > 0); assert.ok(s.rows[2].ret.m3 < 0 && s.rows[2].vsSector.m3 < 0); assert.ok(s.rows[0].ret.y1 > 0);
     assert.deepEqual((await call(`/api/sectors/stocks?index=${ph.key}&period=m3&sort=m3&dir=asc`, { cookie: me })).json.rows.map(r => r.symbol), ["CIPLA", "LUPIN", "SUNPHARMA"]);
     assert.equal((await call("/api/sectors/stocks?index=NOPE", { cookie: me })).status, 404);
+    // v5.78.1: Nifty Private Bank's list file is named ind_nifty_privatebanklist.csv (not the usual pattern)
+    const pv = v.rows.find(r => r.name === "Nifty Private Bank"), pb = await until(async () => { const j = (await call(`/api/sectors/stocks?index=${pv.key}`, { cookie: me })).json; return { ok: !j.pending, v: j }; });
+    assert.equal(pb.error, null); assert.deepEqual(pb.rows.map(r => r.symbol), ["HDFCBANK"]); assert.ok(hits.lists.includes("pvtbank"));
     // the stock without history is kept from the next evening on
     assert.ok(JSON.parse(await fs.readFile(path.join(dataDir, "sector-index.json"), "utf8")).wanted.includes("TINYPHARMA"));
     // TradingView: chosen stocks, or the top N of chosen sectors (one section each)

@@ -107,7 +107,8 @@ export function taxFor({ stGain = 0, stLoss = 0, ltGain = 0, ltLoss = 0 }) {
 }
 
 // holdings: [{ key, symbol, isin, name, qty, price, avgPrice, kind: "stock"|"mf" }] (current, from broker sync)
-export function taxView({ trades = [], holdings = [], today }) {
+// exemptLeft: the long-term exemption still unused this year from a better source (your brokers' P&L), else the tradebook's
+export function taxView({ trades = [], holdings = [], today, exemptLeft: exemptFrom = null }) {
   const fy = fyOf(today), { lots, realised } = fifo(trades);
   const symToKey = new Map(); for (const t of trades) if (t.symbol && !symToKey.has(t.symbol)) symToKey.set(t.symbol, t.key);
   const fyAll = realised.filter(r => r.sellDate >= fy.from && r.sellDate <= fy.to && !r.unmatched), thisYear = fyAll.filter(r => !r.intraday);
@@ -139,7 +140,7 @@ export function taxView({ trades = [], holdings = [], today }) {
  });
   }
   // Ideas. Indian rules sell your OLDEST shares first (FIFO), so every idea works on lots from the front of the queue.
-  const exemptLeft = taxNow.exemptLeft, harvestGains = [], harvestLosses = [], waitToSell = [];
+  const exemptLeft = Number.isFinite(exemptFrom) ? Math.max(0, exemptFrom) : taxNow.exemptLeft, harvestGains = [], harvestLosses = [], waitToSell = [];
   let room = exemptLeft;
   for (const r of [...rows].sort((a, b) => b.ltGain - a.ltGain)) {
     const lots = r.lots.filter(l => !l.unknown).sort((a, b) => a.date.localeCompare(b.date));

@@ -52,7 +52,7 @@ test("the three screens and the filters", () => {
   assert.deepEqual(run({ preset: "near", minAvgVol: "100000", above: "220", below: "30", sort: "symbol" }), ["ATHIGH", "IPODOWN", "IPOOLD", "IPOUP", "NEAR", "OLDHIGH", "QUIET"]);
   const f = sanitizeScreen({ preset: "nope", below: "7", minAvgVol: "abc", above: "10,33,220", sort: "x", aboveIpo: "1" });
   assert.deepEqual([f.preset, f.below, f.minAvgVol, f.above, f.sort, f.aboveIpo, f.high], [null, null, null, [10, 220], "belowAth", true, "ath"]);
-  assert.equal(sanitizeScreen({ preset: "near" }).minAvgVol, 2000000); assert.deepEqual(sanitizeScreen({ preset: "breakout" }).above, [220]); assert.equal(Object.keys(PRESETS).length, 3);
+  assert.equal(sanitizeScreen({ preset: "near" }).minAvgVol, 2000000); assert.deepEqual(sanitizeScreen({ preset: "breakout" }).above, [220]); assert.deepEqual(Object.keys(PRESETS), ["near", "ipo", "breakout", "leaders", "momentum"]);
 });
 
 test("small charts, the liquid universe, new listings, issue prices, all-time high from monthly bars", () => {
@@ -117,7 +117,7 @@ test("server: build the history from daily files, then the three screens, charts
     assert.equal(by.RISER.athAgo, 0); assert.ok(by.RISER.belowHigh < 1.1); assert.equal(by.RISER.avgVol, 3000000);
     assert.equal(by.NEARHI.ath, 210); assert.equal(by.NEARHI.belowHigh, 4.76); assert.equal(by.NEARHI.athAgo, null);
     assert.equal(by.BONUSCO.ath, 520, "the bonus halved the old prices, so Yahoo's 520 is the high, not the unadjusted 1,000"); assert.equal(by.BONUSCO.belowHigh, 3.85); assert.equal(by.BONUSCO.avgVol, 3000000); assert.equal(by.BONUSCO.sma50, 500);
-    assert.deepEqual(Object.fromEntries(Object.entries(v.presets).map(([k, p]) => [k, p.count])), { near: 4, ipo: 1, breakout: 1 });
+    assert.deepEqual(Object.fromEntries(Object.entries(v.presets).map(([k, p]) => [k, p.count])), { near: 4, ipo: 1, breakout: 1, leaders: 0, momentum: 0 });
     // 2. IPO winners: above the issue price NSE lists, and above the 10-day average; the falling IPO is out
     const ipo = (await call("/api/screens?preset=ipo", { cookie: me })).json;
     assert.deepEqual(ipo.rows.map(r => r.symbol), ["NEWIPO"]); assert.equal(ipo.rows[0].name, "New Ipo Ltd"); assert.equal(ipo.rows[0].ipo.day, days[ipoAt]); assert.equal(ipo.rows[0].ipo.base, 120); assert.equal(ipo.rows[0].ipo.baseKind, "issue price"); assert.equal(ipo.rows[0].ipo.open, 150); assert.equal(ipo.rows[0].above[10], true);
@@ -130,7 +130,7 @@ test("server: build the history from daily files, then the three screens, charts
     // index filter: the list is fetched in the background the first time, then only its stocks pass (and it stays when the screen changes)
     let ix = null; for (let i = 0; i < 50; i++) { ix = (await call("/api/screens?preset=near&index=nifty50", { cookie: me })).json; if (!ix.indexLoading) break; await new Promise(r => setTimeout(r, 200)); }
     assert.equal(ix.indexLoading, false); assert.equal(ix.indexError, null); assert.equal(ix.filter.index, "nifty50"); assert.equal(ix.indexStocks, 3); assert.equal(ix.indexes.midcap150, "Nifty Midcap 150");
-    assert.deepEqual(ix.rows.map(r => r.symbol), ["RISER", "NEARHI"]); assert.deepEqual(Object.fromEntries(Object.entries(ix.presets).map(([k, p]) => [k, p.count])), { near: 2, ipo: 0, breakout: 1 });
+    assert.deepEqual(ix.rows.map(r => r.symbol), ["RISER", "NEARHI"]); assert.deepEqual(Object.fromEntries(Object.entries(ix.presets).map(([k, p]) => [k, p.count])), { near: 2, ipo: 0, breakout: 1, leaders: 0, momentum: 0 });
     assert.deepEqual((await call("/api/screens?index=nifty50&below=30&minAvgVol=100000&sort=symbol", { cookie: me })).json.rows.map(r => r.symbol), ["NEARHI", "RISER"]);
     assert.equal((await call("/api/screens?index=bogus", { cookie: me })).json.filter.index, null);
     let bad = null; for (let i = 0; i < 50; i++) { bad = (await call("/api/screens?index=smallcap250", { cookie: me })).json; if (!bad.indexLoading) break; await new Promise(r => setTimeout(r, 200)); }

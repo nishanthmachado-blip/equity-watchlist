@@ -1,5 +1,100 @@
 # Equity Watchlist MVP
 
+## v5.83.2: Values in plain colour, only profit and loss in green or red
+
+- Holdings: **Current value** is now plain black (the summary card stays blue); only the **P/L** column is green or red.
+- Same rule on the other pages: Net worth shows loans in plain colour (the "−" sign marks them), and the Dividends "Next 12 months (expected)" card is no longer green. Mutual funds, US stocks, Swing and Buckets already followed it.
+- Live price ticks still colour only P/L and the day's change; a value flashes briefly when it moves and goes back to plain.
+
+## v5.83.1: Holdings show today's prices, with ⟳ Refresh on the page and on each stock
+- **Fresher values by default.** Holdings used to be valued at the price the broker gave at the last sync, so a sync from earlier in the week kept ITC at that day's price. Now each stock is valued at the newest price the app has (it refreshes held stocks every few minutes, or streams them), and only falls back to the broker's price when that is newer. Under a price older than 6 hours the row shows how old it is.
+- **⟳ Refresh** (above the summary cards, for the account tab you are on, or all accounts): syncs those accounts from the broker (Zerodha through its Kite login; Dhan, Angel One, Groww, INDmoney through theirs; imported files can't sync and say so), fetches fresh prices for every stock in them, and refreshes valuations older than a day in the background (one at a time, so Screener and Yahoo aren't hammered). A toast says what was synced, how many prices came in, and which account needs its login again. The bar shows how old the prices and the last sync are.
+- **⟳ on each stock** (next to 📈): that stock's price now and, if it's on the watchlist, its valuation (P/E, fair value, buy zone, verdict).
+
+API: `POST /api/holdings/refresh` (`{ account }` or `{ symbol }`); `GET /api/holdings` rows carry `priceAt`, `priceSource` (live | broker | watchlist). Server: `syncStoredAccount()` (shared with holding alerts), `queueRevalue()`. Test: `test/v584-holdings-refresh.test.mjs`.
+
+## v5.83.0: holding alerts per account (e.g. "tell me when my Dhan swing stocks are up 10% / 20%")
+**Alerts → 🎯 Holding alerts.** Make as many rules as you like; each one is yours alone (per login) and watches the accounts you pick:
+- **Accounts:** any synced account (Dhan, each Zerodha login, Angel One, Groww, INDmoney) or *All my accounts* (including ones you add later).
+- **Levels:** *Alert when up* `10, 20, 30` and/or *down* `5, 8` (% from **your average buy price in that account**), and optionally *±% in a day*. Only some stocks / never these stocks, if you like.
+- **How it fires:** each level once per holding (a gap straight past 10% and 20% sends one alert, for 20%). Buying more (a new average) starts the ladder again. A level re-arms when the stock falls back 3 points below it (you can change the 3). Levels already passed when you save a rule are not alerted; the next one is.
+- **Where:** the Alerts list, the open page, and Telegram (also with the "Swing only" Telegram setting). Tapping it opens Holdings.
+- **When:** on every live price for those stocks, and a check every minute while the market is open.
+- **Holdings kept fresh:** while the market is open the Dhan / Angel One / Groww / INDmoney accounts the rules watch re-sync every 15 minutes (read-only), so today's buys and new averages are picked up (switch off in the same box). Zerodha refreshes when you sync it (its login lasts a day). **🔄 Refresh holdings & check now** does both at once.
+- Each rule shows its holdings: average, price now, profit, the levels reached and the next alert.
+
+Files: `holdalerts.mjs` (new, pure), `public/holdalerts.js` (new, loaded when Alerts opens), `server.mjs` (`runHoldAlerts`, `refreshHoldAccounts`, `syncBrokerAccount` shared with the Sync button, `/api/holdalerts`), `notify.mjs`. Tests: `test/v583-holding-alerts.test.mjs`.
+
+## v5.82.1: the app tour now has a voice-over
+The tour video (Your account → 🎬 App tour, and the welcome for new accounts) is narrated: one short spoken line per screen, timed to the captions, 2 min 1 s. The voice is Piper text-to-speech with a LibriTTS voice (CC BY 4.0; credited under the video). Scenes were lengthened slightly so each line finishes before the picture moves on.
+
+## v5.82.0: sign up with a password or Google / Apple / Microsoft, a two-step question for new accounts, and an app tour video
+**Sign-up (you decide who gets in).** Your account → **🚪 Sign-up & sign-in** (owner):
+- **Who can create an account:** *Only accounts I add* (default, as before) · *Invite links* · *Anyone, after my approval* · *Anyone*. People waiting for approval are listed there with **Approve / Remove**.
+- **Invite links:** for one person or a few, valid 1, 7 or 30 days; copy or share the link (`/login?invite=…`), revoke any time. A link works even while sign-up is off.
+- **Everyone must use two-step sign-in:** when on, an account without it can only reach the two-step setup (turn it on for your own account first).
+- The sign-in page now has **Sign in / Create account** tabs (Create account shows only when sign-up is open or you came with an invite).
+
+**Sign in with Google, Apple, Microsoft or any OpenID Connect provider** (Keycloak, Authentik, Okta, Auth0, Zoho…):
+- Set up each one in the same dialog: the redirect URL to register is shown with a Copy button, plus a link to the provider's console. Google, Microsoft and generic OIDC need a client ID and secret; Apple needs the Apple Developer Program (Services ID, Team ID, Key ID and the .p8 key). Secrets are encrypted on the server and never sent back to the browser.
+- The providers need an **https** address: set `PUBLIC_URL` to it (without it the app uses the address you opened it with).
+- A Google / Apple / Microsoft login is tied to an account by the provider's account id, never by e-mail address alone. New people sign up with one (when sign-up allows), existing people **link** one under Your account → **🔗 Sign-in methods** (also: set a password on an account made with Google, remove a linked login).
+- With two-step sign-in on, a Google / Apple / Microsoft sign-in still asks for the 6-digit code.
+
+**New accounts are asked about two-step sign-in**, then shown **the app tour**: a 2-minute video with a spoken voice-over (captions in the picture too, so it works on mute) of what the app does and how to start tracking, with the first four steps under it. Anyone can watch it again from Your account → **🎬 App tour**. The video is made from a demo account with sample data.
+
+Under the hood: `sso.mjs` (new: OpenID Connect discovery, PKCE, id_token signature / issuer / audience / expiry / nonce checks, Apple's ES256 client secret; no packages), `auth.mjs` (sign-up modes, invites, approvals, linked identities, a 5-minute ticket for the code after single sign-on, onboarding flags), `public/people.js` (new, loaded on first use), `public/login.js`, `static.mjs` (byte ranges for video, which iPhones need). Tests: `test/v582-signup.test.mjs` (a fake OpenID provider: sign-up, approval, invite reuse, replayed sign-ins, linking, two-step after SSO, the two-step requirement, video ranges).
+
+## v5.81.0: mutual funds from your CAS e-mails, automatically
+**Mutual funds → 📧 Auto-import from e-mail.** Ask for a CAS (MF Central or CAMS "CAS – CAMS + KFintech") to be e-mailed, and the app picks it up from your mailbox and imports every fund under that PAN. No more downloading and uploading the PDF.
+- **Read-only.** The app signs in over IMAP (Gmail: an *app password*, not your Gmail password) and opens the folder read-only. Nothing is marked read, moved or deleted. It looks only at mail from CAMS / KFintech / MF Central (or with "Consolidated Account Statement" in the subject) and only at PDFs attached to them.
+- **More than one person.** Add each person with their CAS password (usually the PAN in capitals; for CAMS mailback, the password you chose). Each statement is opened with the password that fits and filed under that person: yours and your wife's funds live side by side, and **a statement now replaces only that PAN's earlier one** (hand uploads too). Net worth → by person uses these names.
+- **When it checks.** Every 6 hours; every 10 minutes for 6 hours after you save or press **⏳ I just asked for a CAS**; **🔄 Check now** any time. An older statement than the one already saved is skipped. A list of recent checks says what happened to each e-mail (imported, wrong password, no PDF attached, …). When funds come in you get an alert (Telegram too, if connected).
+- **Kept safe.** The e-mail login and CAS passwords are encrypted on your server (`cas-mail.json`, a secret file), never sent back to the browser and never included in backups. **Disconnect** removes them; imported funds stay.
+- Gmail, Outlook / Hotmail, Yahoo, iCloud and Zoho servers are filled in; any other IMAP server works under "Other mail services" (a label such as `CAS` can be used as the folder).
+
+Why not "link by PAN + OTP" like INDmoney: that goes through MF Central's partner access, which needs a business agreement. AMFI also asked MF Central in September 2025 to stop sharing investor data directly with apps, so the CAS PDF is the route open to a personal app.
+
+Files: `imapmail.mjs` (new: small IMAP reader + MIME attachments, no packages), `public/casmail.js` (new, loaded on first use); `holdings-extra.mjs` (`parseCas` returns the PAN, kept only as a hash), `server.mjs` (`saveImportedFunds`, `casMailRun`, `/api/mf/mail`), `secrets.mjs`. Tests: `test/v581-cas-mail.test.mjs` with encrypted CAS fixtures and a fake IMAP server.
+
+## v5.80.0: easier to use on a phone, and a plan for iPhone and Android apps
+On phones (under 700 px wide):
+- **The page starts sooner.** The "prices refreshed a while ago" / "fundamentals older than 30 days" banners fold into one line with **+N more**. Long intro text under each title shows two lines, tap ▾ for the rest. The small "YOUR PORTFOLIO" label is gone and the header buttons are icons only. Together about 200 px more of each screen is content.
+- **Ask AI steps aside** while you scroll down or type, and comes back when you scroll up. Nothing floats over the field you are typing in, and the bottom bar hides while the keyboard is up.
+- **↑ Back to the top** button on long pages (Swing, Holdings, Net worth) once you are two screens down.
+- **More fits on a screen.** Table cards are tighter, the rank "#" cell is dropped, and the watchlist cards leave out Style, Order book / KPI and Last update (still on a tablet or computer). The Path to ₹100 Cr year table stays a small table instead of one card per year.
+- **Opens faster.** Settings → Connect brokers (`integrations.js`, 40 KB) now loads only when you open it. The first load is 866 KB of scripts and styles before compression (was 905).
+
+**MOBILE-APP.md**: the plan for iPhone and Android apps. A Capacitor shell around this same app (not a rewrite), web push first, then Android and iPhone, with costs, effort, testing and the decisions to make.
+
+Checks: `scripts/perf.mjs` now says what it measures (the first-load size is uncompressed: Node's fetch unpacks the files; over the wire it is about a third).
+
+## v5.79.0: Path to ₹100 Cr, leaders in leading sectors, setup alerts, market in the morning brief, chart reads by Ask AI, tax-harvest reminder
+**🏁 Path to ₹100 Cr** (Bucket strategy, above "Till you retire")
+- Your bucket lines (today's value, what you add each month, each line's return, the yearly raise from Settings) grown month by month: when you reach **₹10 Cr and ₹100 Cr**, your age then, and what that is worth in today's money (inflation from Settings).
+- **Reach ₹100 Cr by (year)**: how much more a month (into long-term growth) gets you there, the same with your swing income counted, or the return the long-term bucket would need instead.
+- **Swing trading income to add**: the same path with a steady monthly amount from trading put into the long-term bucket (default ₹1 L; 0 to leave it out), and how many years it saves.
+- Count all buckets (net worth) or only long-term + retirement; change the milestones (e.g. 5Cr, 25Cr, 100Cr). A pace line compares the plan's first year with your actual net-worth growth. PPF stays within ₹1.5 L a year; FD / bonds / cash are not counted in the long-term return.
+
+**Stock screens: two new screens**
+- **👑 Leaders in leading sectors**: stocks of the 5 best NSE sector indices over 3 months that beat Nifty 50 over 3 months, are within 15% of the 52-week high and above the 50 and 200 DMA. The leading sectors and their 3-month returns are shown above the results.
+- **⚡ Momentum breakout**: closed above its 20-day range today on 1.5× volume, RSI 60–75 (strong, not stretched), above the 50 DMA, beating Nifty 50 over 3 months. (The rule part of the "Breakout Stocks AI Prompt".)
+- New filters: RSI band, "In one of the 5 best sectors", "Beating Nifty 50 over 3 months", "Closed above its 20-day range"; sort by RSI or by strength against Nifty. Cards show RSI, vs Nifty and the leading sector.
+- **⬇ TradingView / 📋 Copy** on every screen: the stocks on screen as a TradingView watchlist file (one section, named after the screen).
+
+**🤖 Read chart** (on every chart card and the full-screen chart): Ask AI describes the chart from the numbers: the pattern (base, range breakout, pullback, extended run), support and resistance zones (swing highs / lows of the last year, with touches and % away), early or extended (distance from the 10 / 20 / 50 DMA, RSI, up-day streak) and the volume. It is told not to give a buy, sell or hold call, an entry or a target. New Ask AI tool `chart_read`.
+
+**🚀 Setup alerts** (Alerts → Digests and setup alerts…; off until you switch them on): after the evening NSE file, one alert for **breakouts on volume** (20-day range breakout or new all-time high on 1.5× volume; yours and leading-sector stocks first; "only my stocks" option), **a sector entering the top 5** over 3 months, and **a market regime change** (Trade desk: full / half / defensive size). In the app and on Telegram when connected ("Swing only" Telegram scope lets them through). Stop-loss alerts stay with Swing.
+
+**☀️ Morning brief** (Home card and the 9:00 Telegram note) now starts with the **market regime**, the **5 leading sectors** and the **last session's breakouts**; results this week and positions near stops were already there.
+
+**🧾 Tax-harvest reminder** (1 January – 31 March): per person (PAN), the ₹1.25 lakh long-term exemption still unused this year (your brokers' P&L when it has trades) and the oldest-first shares that would use it. Shown at the end of the morning brief, and as an alert on 5 Jan, 1 Feb, 1 Mar, 15 Mar and 25 Mar. Sell before 31 March and buy back the next trading day (same-day sell + buy counts as intraday). Switch it off in the same dialog.
+
+Files: `wealthpath.mjs`, `setups.mjs` (new); `screens.mjs` (RSI, 20-day range, leaders / momentum, `chartFacts`), `digest.mjs`, `notify.mjs`, `tax.mjs` (`exemptLeft`), `ai.mjs`; API `/api/buckets/path`, `/api/notify/digest` (`setups`). Tests: `test/v579-features.test.mjs`.
+
+## v5.78.1: Sector performance: Nifty Private Bank's stocks load
+- Fix: opening **Nifty Private Bank** said "The list of stocks in this index could not be fetched". NSE's live list timed out and the backup file on niftyindices.com has an unusual name (`ind_nifty_privatebanklist.csv`) the app did not try. It is now tried, along with the known file names of other sector indices (Financial Services, PSU Bank, Realty, Media, Energy, Infrastructure, PSE, CPSE, MNC, Consumption, Commodities, Oil & Gas, Healthcare, Consumer Durables, Services) and a general `ind_nifty_<name>list.csv` guess.
+
 ## v5.78.0: Sector performance: every NSE sector and its stocks over 1 day … 1 year, and a TradingView watchlist of the leaders
 A new screen, **🧭 Sector performance** (side menu), in the spirit of a broker's "performance table".
 

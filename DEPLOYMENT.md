@@ -236,7 +236,7 @@ Use this option if the team standardises on ALBs.
 |---|---|---|
 | `PORT` | `4173` | Listen port |
 | `HOST` | `127.0.0.1` | Listen address. Use `0.0.0.0` only behind an ALB with a locked-down SG. |
-| `PUBLIC_URL` | `http://localhost:4173` | Public https URL; used for the Angel One / Dhan MCP OAuth return link and the origin check |
+| `PUBLIC_URL` | `http://localhost:4173` | Public https URL; used for the Angel One / Dhan MCP OAuth return link, the origin check, invite links and the Google / Apple / Microsoft sign-in redirect URLs (which must be https) |
 | `TRUST_PROXY` | off | `1` when Caddy, nginx or an ALB sits in front |
 | `COOKIE_SECURE` | off | `1` to always mark the session cookie Secure |
 | `DATA_DIR` | `./data` | Where all data lives |

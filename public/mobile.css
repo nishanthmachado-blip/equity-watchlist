@@ -188,3 +188,39 @@ body.standalone .tabbar{bottom:max(10px,env(safe-area-inset-bottom))!important}
   main{padding-left:max(12px,env(safe-area-inset-left))!important;padding-right:max(12px,env(safe-area-inset-right))!important}
   .ui-dlg{max-height:calc(100vh - 16px);max-height:calc(100dvh - 16px)}
 }
+
+/* ---- v5.80: phones feel quicker to read ---- */
+@media (max-width:699px){
+  header .eyebrow{display:none}
+  .prices-btn #pricesTime{display:none}
+  /* one-line alert strip; "+N more" opens the rest */
+  #freshBar.fresh-folded{display:flex;flex-direction:row-reverse;align-items:center;gap:6px}
+  #freshBar.fresh-folded .fresh-item{flex:1;min-width:0;flex-wrap:nowrap!important;align-items:center!important}
+  #freshBar.fresh-folded .fresh-text{flex:1 1 auto!important;flex-basis:auto!important;min-width:0}
+  #freshBar.fresh-folded .fresh-item button.ghost{flex:none;white-space:nowrap}
+  #freshBar.fresh-folded .fresh-x{display:none}
+  #themeToggle .theme-name{display:none}
+  #freshBar.fresh-folded .fresh-text{-webkit-line-clamp:1!important}
+  .fresh-more{flex:none;border:0;background:transparent;color:var(--muted,#64748b);font-size:12px;font-weight:700;padding:6px 4px;min-height:32px}
+  /* long intro text: two lines, tap to read the rest */
+  .m-fold{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;position:relative;cursor:pointer;padding-right:22px}
+  .m-fold::after{content:"▾";position:absolute;right:4px;bottom:0;color:var(--muted,#64748b)}
+  .m-fold.m-open{display:block;-webkit-line-clamp:unset}
+  .m-fold.m-open::after{content:"▴"}
+  /* Ask AI steps aside while you scroll down or type; back-to-top on long pages */
+  .ai-fab{transition:transform .2s ease,opacity .2s ease}
+  html.m-scrolling-down .ai-fab,html.m-typing .ai-fab{transform:translateY(140px);opacity:0;pointer-events:none}
+  .m-top{position:fixed;right:18px;bottom:calc(146px + env(safe-area-inset-bottom));z-index:40;width:40px;height:40px;border-radius:999px;border:1px solid var(--line,#e2e8f0);background:var(--card-bg,#fff);color:var(--ink,#14162e);font-size:18px;box-shadow:0 6px 18px rgba(15,23,42,.18);opacity:0;transform:translateY(12px);pointer-events:none;transition:opacity .2s,transform .2s}
+  html.m-far:not(.m-scrolling-down):not(.m-typing) .m-top{opacity:1;transform:none;pointer-events:auto}
+  html.m-typing .tabbar,html.m-typing .bottom-nav{display:none}
+  /* table cards: tighter, so more fit on a screen */
+  main .table-wrap:not(.m-keep)>table>tbody{gap:8px}
+  main .table-wrap:not(.m-keep)>table>tbody>tr{padding:10px 12px!important;gap:6px 12px!important}
+  main .table-wrap:not(.m-keep) td[data-label]::before{font-size:10px;margin:0 0 1px}
+  main .table-wrap:not(.m-keep) tbody>tr>td:first-child{padding-bottom:4px!important}
+  main .table-wrap:not(.m-keep) td[data-label="#"]{display:none!important}
+  /* small numeric tables stay tables (they read better than cards) */
+  main .table-wrap.m-keep>table{font-size:12.5px}
+  main .table-wrap.m-keep th,main .table-wrap.m-keep td{padding:6px 8px!important}
+}
+

@@ -22,7 +22,7 @@
     render(poll);
     if ((d.build.running || d.ath.running || d.indexLoading) && !$("#scView").hidden) timer = setTimeout(() => load(true), d.build.running || d.indexLoading ? 4000 : 15000);
   }
-  const setQ = patch => { const f = d.filter, cur = { index: f.index, high: f.high, below: f.below, minAvgVol: f.minAvgVol, minAvgValCr: f.minAvgValCr, minRelVol: f.minRelVol, newHighDays: f.newHighDays, ipoMonths: f.ipoMonths, aboveIpo: f.aboveIpo ? "1" : "0", above: f.above.join(","), sort: f.sort, ...patch };
+  const setQ = patch => { const f = d.filter, cur = { index: f.index, high: f.high, below: f.below, minAvgVol: f.minAvgVol, minAvgValCr: f.minAvgValCr, minRelVol: f.minRelVol, newHighDays: f.newHighDays, ipoMonths: f.ipoMonths, aboveIpo: f.aboveIpo ? "1" : "0", above: f.above.join(","), leaders: f.leaders ? "1" : "0", beatNifty: f.beatNifty ? "1" : "0", brk20: f.brk20 ? "1" : "0", rsi: f.rsi || "any", sort: f.sort, ...patch };
     q = Object.fromEntries(Object.entries(cur).filter(([, v]) => v !== null && v !== undefined && v !== "")); for (const k of Object.keys(q)) if (q[k] === "any") delete q[k]; page = 0; load(); };
 
   // ---- one chart: candles, day moving averages (DMA), volume, the IPO price ----
@@ -58,8 +58,12 @@
     const c = charts[r.symbol], mas = maSet();
     return `<article class="sc-card"><div class="sc-head"><div><b>${esc(r.symbol)}</b> ${chartBtn(r)}<small>${esc(r.name)}</small></div><div class="sc-px"><b>${inr(r.price)}</b> <span class="${cls(r.chgPct)}">${pc(r.chgPct, 2)}</span><small>${esc(highTxt(r))} · ${fin(r.relVol) ? `${r.relVol}× vol` : `avg ${vol(r.avgVol)}`}</small></div></div>
       ${c ? `<div class="sc-ma">${maLegend(r, mas)}</div><button type="button" class="sc-zoom" data-scx="${esc(r.symbol)}" title="Expand this chart to the full screen" aria-label="Expand the chart of ${esc(r.symbol)} to the full screen">${chartSvg(c, mas, { ipo: r.ipo })}<span class="sc-zoom-i" aria-hidden="true">⛶ Expand</span></button>` : `<div class="sc-wait">${c === false ? "No price history saved for this stock yet" : "Loading chart…"}</div>`}
-      ${r.ipo ? `<div class="sc-foot">${ipoHtml(r)}</div>` : ""}</article>`;
+      ${r.ipo ? `<div class="sc-foot">${ipoHtml(r)}</div>` : ""}<div class="sc-foot sc-meta">${metaHtml(r)}${aiBtn(r)}</div></article>`;
   }
+  // RSI, strength against Nifty 50 and the leading sector (when known), and a chart read by Ask AI
+  const metaHtml = r => [r.leadSector ? `<span class="chip" title="One of the 5 best sectors over 3 months">👑 ${esc(r.leadSector)}</span>` : "", fin(r.rsi) ? `<span title="14-day RSI">RSI <b>${r.rsi}</b></span>` : "", fin(r.rs3m) ? `<span title="3-month return minus Nifty 50's" class="${cls(r.rs3m)}">${r.rs3m >= 0 ? "+" : ""}${r.rs3m}% vs Nifty</span>` : "", r.brk20 ? '<span class="pl-up" title="Closed above the high of the last 20 sessions">↗ 20-day range breakout</span>' : ""].filter(Boolean).join(" · ");
+  const aiQ = sym => `Read the daily chart of ${sym} for me (use the chart_read tool for the numbers). Describe: the pattern it is in (base, range breakout, pullback, extended run), the support and resistance levels that matter and how far away they are, whether the move looks early or extended (distance from the 10/20/50 DMA, RSI, how many up days in a row), and what the volume says. Facts and levels only: no buy, sell or hold call, no target.`;
+  const aiBtn = r => `<button type="button" class="ghost dk-mini sc-ai" data-scai="${esc(r.symbol)}" title="Ask AI to describe this chart: pattern, support and resistance, early or extended (no buy or sell call)">🤖 Read chart</button>`;
   // ---- one chart on the whole screen: all the saved history, ← → through the list, Esc to close ----
   function fullHtml() {
     const i = d.rows.findIndex(r => r.symbol === full), r = d.rows[i]; if (!r) return "";
@@ -67,8 +71,8 @@
     return `<div class="sc-full" role="dialog" aria-modal="true" aria-label="Chart of ${esc(r.symbol)}"><div class="sc-full-top"><div class="sc-full-name"><b>${esc(r.symbol)}</b> <span>${esc(r.name)}</span></div>
         <div class="sc-full-px"><b>${inr(r.price)}</b> <span class="${cls(r.chgPct)}">${pc(r.chgPct, 2)}</span> <small>${esc(highTxt(r))} · ${fin(r.relVol) ? `${r.relVol}× average volume` : ""}</small></div>
         <div class="sc-full-btns"><button type="button" class="ghost" data-scn="-1"${i > 0 ? "" : " disabled"} aria-label="Previous stock">←</button><span class="hint">${i + 1} / ${d.rows.length}</span><button type="button" class="ghost" data-scn="1"${i < d.rows.length - 1 ? "" : " disabled"} aria-label="Next stock">→</button>
-          <button type="button" class="ghost" data-chart="${esc(r.symbol)}" data-chart-name="${esc(r.name)}" title="Open in the app's chart tool (drawing, other time frames)">📈 Chart tool</button><button type="button" class="primary" data-scclose aria-label="Close the full-screen chart">✕ Close</button></div></div>
-      <div class="sc-full-bar">${linesHtml()}<span class="sc-ma">${maLegend(r, mas)}</span>${r.ipo ? `<span class="sc-full-ipo">${ipoHtml(r)} <button type="button" class="ghost dk-mini" data-scipo="${esc(r.symbol)}">✎ ${r.ipo.known ? "Change" : "Enter the issue price"}</button></span>` : ""}</div>
+          <button type="button" class="ghost" data-chart="${esc(r.symbol)}" data-chart-name="${esc(r.name)}" title="Open in the app's chart tool (drawing, other time frames)">📈 Chart tool</button>${aiBtn(r)}<button type="button" class="primary" data-scclose aria-label="Close the full-screen chart">✕ Close</button></div></div>
+      <div class="sc-full-bar">${linesHtml()}<span class="sc-ma">${maLegend(r, mas)}</span><span class="sc-meta">${metaHtml(r)}</span>${r.ipo ? `<span class="sc-full-ipo">${ipoHtml(r)} <button type="button" class="ghost dk-mini" data-scipo="${esc(r.symbol)}">✎ ${r.ipo.known ? "Change" : "Enter the issue price"}</button></span>` : ""}</div>
       <div class="sc-full-chart">${c ? chartSvg(c, mas, { big: true, ipo: r.ipo }) : `<div class="sc-wait">${c === false ? "No price history saved for this stock yet" : "Loading chart…"}</div>`}</div></div>`;
   }
   function renderFull() {
@@ -115,8 +119,10 @@
         ${sel("minAvgValCr", "Average traded value", f.minAvgValCr, [["any", "Any"], ...O.minAvgValCr.map(v => [v, `Over ₹${v} Cr a day`])])}
         ${sel("minRelVol", "Volume today", f.minRelVol, [["any", "Any"], ...O.minRelVol.map(v => [v, `${v}× the average or more`])])}
         ${sel("ipoMonths", "Listed (IPO)", f.ipoMonths, [["any", "Any time"], ...O.ipoMonths.map(v => [v, `In the last ${v} months`])])}
+        ${sel("rsi", "RSI (14 days)", f.rsi, [["any", "Any"], ["50-70", "50–70"], ["60-75", "60–75 (strong, not stretched)"], ["70-100", "Over 70"], ["0-30", "Under 30 (oversold)"]])}
         ${sel("sort", "Order by", f.sort, Object.entries(d.sorts))}
         <fieldset class="sc-above"><legend>Price above its</legend>${O.above.map(k => `<label><input type="checkbox" data-sca="${k}"${f.above.includes(k) ? " checked" : ""}> ${k} DMA</label>`).join("")}<label><input type="checkbox" data-scf="aboveIpo"${f.aboveIpo ? " checked" : ""}> IPO price</label></fieldset>
+        <fieldset class="sc-above"><legend>Strength</legend><label><input type="checkbox" data-scb="leaders"${f.leaders ? " checked" : ""}> In one of the 5 best sectors (3 months)</label><label><input type="checkbox" data-scb="beatNifty"${f.beatNifty ? " checked" : ""}> Beating Nifty 50 over 3 months</label><label><input type="checkbox" data-scb="brk20"${f.brk20 ? " checked" : ""}> Closed above its 20-day range today</label></fieldset>
       </div></details>`;
   }
   // The page is three boxes (status, filters, results) so a refresh never rebuilds the filters while you are using them.
@@ -133,9 +139,11 @@
     const rows = d.rows.slice(page * per, page * per + per);
     const pager = `<div class="toolbar sc-bar"><b>${d.total} stock${d.total === 1 ? "" : "s"}</b>${d.filter.index ? `<span class="chip">${esc(d.indexes[d.filter.index])}</span>` : ""}${d.total > d.rows.length ? `<span class="hint">showing the first ${d.rows.length}</span>` : ""}
       <span class="sc-seg"><button type="button" class="${view === "charts" ? "on" : ""}" data-scv="charts">Charts</button><button type="button" class="${view === "table" ? "on" : ""}" data-scv="table">Table</button></span>${view === "charts" ? linesHtml() : ""}
+      ${d.rows.length ? '<span class="sc-tv"><button type="button" class="ghost" id="scTv" title="Download these stocks as a TradingView watchlist file (Watchlist → Import list)">⬇ TradingView</button><button type="button" class="ghost" id="scTvCopy" title="Copy the symbols to paste into a TradingView watchlist">📋 Copy</button></span>' : ""}
       ${pages > 1 ? `<span class="sc-pager"><button type="button" class="ghost" data-scg="-1"${page ? "" : " disabled"} aria-label="Previous page">←</button><span>${page + 1} / ${pages}</span><button type="button" class="ghost" data-scg="1"${page < pages - 1 ? "" : " disabled"} aria-label="Next page">→</button></span>` : ""}</div>`;
     const empty = d.indexLoading ? `<p class="bk-act info">⏳ Fetching the list of ${esc(d.indexes[d.filter.index])} stocks from NSE…</p>` : d.indexError ? `<p class="bk-act warn">⚠ ${esc(d.indexError)}</p>` : d.ready ? `<p class="nw-empty-row">No stock passes these filters on ${day(d.asOf)}. Loosen one of them (for example the volume, or the distance from the high).</p>` : "";
-    $("#scResults").innerHTML = show ? pager + (rows.length ? (view === "charts" ? `<div class="sc-grid">${rows.map(cardHtml).join("")}</div>` : tableHtml(rows)) : empty) + (pages > 1 && rows.length > 6 ? pager : "") : "";
+    const L = d.leaders, lead = d.filter.leaders && L ? `<p class="bk-act info">👑 Leading sectors over 3 months: ${L.sectors.length ? L.sectors.map(s => `<b>${esc(s.name.replace(/^Nifty /i, ""))}</b> ${pc(s.m3)}`).join(" · ") : "not known yet (the sector history is still being read)"}${fin(L.nifty3m) ? ` · Nifty 50 ${pc(L.nifty3m)}` : ""}${L.loading ? ` · ⏳ fetching ${L.loading} stock list${L.loading === 1 ? "" : "s"} from NSE` : ""}</p>` : "";
+    $("#scResults").innerHTML = show ? lead + pager + (rows.length ? (view === "charts" ? `<div class="sc-grid">${rows.map(cardHtml).join("")}</div>` : tableHtml(rows)) : empty) + (pages > 1 && rows.length > 6 ? pager : "") : "";
     if (view === "charts") { const need = rows.map(r => r.symbol).filter(s => charts[s] === undefined); if (need.length) loadCharts(need); }
   }
   async function loadCharts(symbols) {
@@ -157,6 +165,13 @@
     if (v) { view = v.dataset.scv; try { localStorage.setItem("scrView", view); } catch { /* private window */ } page = 0; return renderKeep(); }
     if (g) { page += Number(g.dataset.scg); render(); return $("#scBody .sc-bar")?.scrollIntoView({ block: "start" }); }
     if (e.target.closest("#scReload")) { charts = {}; return load(); }
+    const ai = e.target.closest("[data-scai]");
+    if (ai) { if (!window.askAI) return; if (full) { full = null; renderFull(); } return window.askAI(aiQ(ai.dataset.scai), { symbol: ai.dataset.scai, where: "Stock screens" }); }
+    if (e.target.closest("#scTv") || e.target.closest("#scTvCopy")) {
+      const name = d.presets[d.filter.preset]?.label || "My screen", txt = `###${name.replace(/[,#]/g, " ")},${d.rows.map(r => `NSE:${r.symbol.replace(/[&-]/g, "_")}`).join(",")}`;
+      if (e.target.closest("#scTvCopy")) { try { await navigator.clipboard.writeText(txt); e.target.closest("#scTvCopy").textContent = "✓ Copied"; } catch { window.ui.dialog({ title: "Copy these symbols", icon: "📋", okText: "Close", bodyHtml: `<textarea class="ui-input" rows="6" readonly>${esc(txt)}</textarea>` }); } return; }
+      const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([txt], { type: "text/plain" })); a.download = `${name.replace(/[^\w]+/g, "-").toLowerCase()}-${d.asOf || "today"}.txt`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); return;
+    }
     if (e.target.closest("#scBuild")) { try { await fetch("/api/screens/build", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", credentials: "same-origin" }); } catch { /* shown on reload */ } return load(); }
   });
   document.addEventListener("keydown", e => { if (!full || document.querySelector(".ui-dlg")) return; if (e.key === "Escape") { full = null; renderFull(); } else if (e.key === "ArrowRight") stepFull(1); else if (e.key === "ArrowLeft") stepFull(-1); });
@@ -167,6 +182,7 @@
     const f = e.target.dataset.scf, a = e.target.dataset.sca;
     if (a) { const set = new Set(d.filter.above); if (e.target.checked) set.add(Number(a)); else set.delete(Number(a)); return setQ({ above: [...set].join(",") }); }
     if (f === "aboveIpo") return setQ({ aboveIpo: e.target.checked ? "1" : "0" });
+    if (e.target.dataset.scb) return setQ({ [e.target.dataset.scb]: e.target.checked ? "1" : "0" });
     if (f) return setQ({ [f]: e.target.value });
   });
   window.featureOpen = window.featureOpen || {};

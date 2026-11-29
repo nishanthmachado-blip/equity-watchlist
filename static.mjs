@@ -33,6 +33,17 @@ export async function sendStatic(req, res, file, type) {
   if (req.headers["if-none-match"] === a.etag) { res.writeHead(304, h); return res.end(); }
   const ae = String(req.headers["accept-encoding"] || "");
   let body = a.buf;
+  // video / audio: byte ranges (Safari on iPhone plays a video only when the server answers them)
+  if (!a.gz && /^(video|audio)\//.test(type)) {
+    h["Accept-Ranges"] = "bytes"; delete h.Vary;
+    const m = String(req.headers.range || "").match(/^bytes=(\d*)-(\d*)$/);
+    if (m && (m[1] || m[2])) {
+      const size = a.buf.length; let start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2])), end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+      if (start >= size || start > end) { res.writeHead(416, { "Content-Range": `bytes */${size}` }); return res.end(); }
+      h["Content-Range"] = `bytes ${start}-${end}/${size}`; h["Content-Length"] = end - start + 1; res.writeHead(206, h);
+      return res.end(req.method === "HEAD" ? undefined : a.buf.subarray(start, end + 1));
+    }
+  }
   if (a.br && /\bbr\b/.test(ae)) { body = a.br; h["Content-Encoding"] = "br"; } else if (a.gz && /gzip/.test(ae)) { body = a.gz; h["Content-Encoding"] = "gzip"; }
   h["Content-Length"] = body.length; res.writeHead(200, h); return res.end(req.method === "HEAD" ? undefined : body);
 }

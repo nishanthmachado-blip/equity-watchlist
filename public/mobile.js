@@ -30,6 +30,26 @@
   });
   window.mobileRelabel = queue;
 
+  // ---- phones: fold long intro text, Ask AI button out of the way while scrolling down, back to the top ----
+  const phone = () => matchMedia("(max-width:699px)").matches;
+  document.addEventListener("click", e => { const h = e.target.closest(".m-fold"); if (h && phone() && !e.target.closest("a,button")) h.classList.toggle("m-open"); });
+  const foldIntros = () => document.querySelectorAll("main > section[id$='View'] > p.hint:first-child, main > section[id$='View'] > p.hint:first-of-type").forEach(p => { if (!p.classList.contains("m-fold") && p.textContent.length > 140) p.classList.add("m-fold"); });
+  let lastY = 0, ticking = false;
+  const onScroll = () => {
+    ticking = false; const y = scrollY, down = y > lastY + 4, up = y < lastY - 4, root = document.documentElement;
+    if (down && y > 160) root.classList.add("m-scrolling-down"); else if (up || y < 160) root.classList.remove("m-scrolling-down");
+    root.classList.toggle("m-far", y > innerHeight * 2); lastY = y;
+  };
+  addEventListener("scroll", () => { if (!ticking) { ticking = true; requestAnimationFrame(onScroll); } }, { passive: true });
+  document.addEventListener("DOMContentLoaded", () => {
+    foldIntros(); new MutationObserver(() => foldIntros()).observe(document.querySelector("main") || document.body, { childList: true });
+    const top = document.createElement("button"); top.type = "button"; top.className = "m-top"; top.setAttribute("aria-label", "Back to the top"); top.textContent = "↑";
+    top.onclick = () => scrollTo({ top: 0, behavior: "smooth" }); document.body.appendChild(top);
+    // the keyboard is up: nothing floating over the field you type in
+    document.addEventListener("focusin", e => { if (e.target.matches("input,textarea,select")) document.documentElement.classList.add("m-typing"); });
+    document.addEventListener("focusout", () => document.documentElement.classList.remove("m-typing"));
+  });
+
   // ---- Install app ----
   let deferred = null;
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);

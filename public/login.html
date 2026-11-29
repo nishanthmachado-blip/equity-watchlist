@@ -26,18 +26,50 @@ button:disabled{opacity:.6;cursor:progress}
 .lock b{color:var(--good)}
 [hidden]{display:none!important}
 .login-hint{display:block;margin-top:4px;color:#6b7280;font-size:12px}
+.tabs{display:flex;gap:4px;padding:4px;margin:0 0 18px;border-radius:12px;background:var(--ix-soft)}
+.tabs button{margin:0;padding:9px;background:transparent;color:var(--muted);font-weight:700;border-radius:9px}
+.tabs button[aria-selected=true]{background:var(--card);color:var(--ink);box-shadow:0 1px 3px rgba(10,10,40,.15)}
+.sso{display:grid;gap:8px;margin:0 0 6px}
+.sso a{display:flex;align-items:center;justify-content:center;gap:10px;padding:12px;border-radius:12px;border:1.5px solid var(--line);color:var(--ink);text-decoration:none;font-weight:700;font-size:14.5px;min-height:46px}
+.sso a:hover{border-color:#4b55c9}
+.sso .glyph{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:6px;background:var(--ix-soft);font-size:13px;font-weight:800}
+.or{display:flex;align-items:center;gap:10px;margin:14px 0 2px;color:var(--muted);font-size:12px}
+.or::before,.or::after{content:"";flex:1;height:1px;background:var(--line)}
+.ok{margin:14px 0 0;padding:10px 12px;border-radius:10px;background:var(--good-bg);color:var(--ink);font-size:13.5px}
+.invite{margin:0 0 14px;padding:10px 12px;border-radius:10px;background:var(--ix-soft);font-size:13px}
 </style></head>
 <body>
   <div class="band"><p>INDIAN EQUITY RESEARCH</p><h1>Equity Watchlist</h1><span>Your holdings and watchlists stay private to your account.</span></div>
   <main class="card">
+    <div class="tabs" id="tabs" role="tablist" hidden><button type="button" role="tab" id="tabIn" aria-selected="true">Sign in</button><button type="button" role="tab" id="tabUp" aria-selected="false">Create account</button></div>
+    <p class="invite" id="inviteNote" hidden></p>
+    <p class="err" id="ssoErr" hidden></p>
+    <div class="ok" id="pendingNote" hidden><b>Thanks, your account is created.</b> The app owner needs to approve it before you can sign in. Try again once they tell you it's done.</div>
+    <div id="ssoBox" hidden><div class="sso" id="ssoList"></div><p class="or">or</p></div>
     <form id="loginForm" hidden>
-      <h2>Sign in</h2><p class="lead">Use the account the app owner gave you.</p>
+      <h2>Sign in</h2><p class="lead" id="loginLead">Use the account the app owner gave you.</p>
       <label for="lu">Username</label><input id="lu" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
       <label for="lp">Password</label><input id="lp" name="password" type="password" autocomplete="current-password" required>
       <div id="lcodeWrap" hidden><label for="lcode">6-digit code from your authenticator app</label><input id="lcode" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="11" spellcheck="false" placeholder="123 456"><small class="login-hint">Lost your phone? Type one of your recovery codes instead.</small></div>
       <p class="err" id="loginErr" hidden></p>
       <button type="submit">Sign in</button>
-      <p class="note">No sign-up here: accounts are created by the owner. Forgot your password? Ask the owner to reset it.</p>
+      <p class="note" id="loginNote">No sign-up here: accounts are created by the owner. Forgot your password? Ask the owner to reset it.</p>
+    </form>
+    <form id="signupForm" hidden>
+      <h2>Create your account</h2><p class="lead" id="signupLead">Your data stays private to your account.</p>
+      <label for="un">Your name</label><input id="un" name="name" autocomplete="name">
+      <label for="uu">Username</label><input id="uu" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required minlength="3" maxlength="32"><small class="login-hint">3–32 letters or numbers (dot, dash, underscore allowed).</small>
+      <label for="upw">Password <small>(10+ characters)</small></label><input id="upw" name="password" type="password" autocomplete="new-password" minlength="10" required>
+      <label for="upw2">Repeat password</label><input id="upw2" type="password" autocomplete="new-password" minlength="10" required>
+      <p class="err" id="signupErr" hidden></p>
+      <button type="submit">Create account</button>
+      <p class="note">Next you'll be asked whether to turn on two-step sign-in, and shown a short tour of the app.</p>
+    </form>
+    <form id="codeForm" hidden>
+      <h2>One more step</h2><p class="lead" id="codeLead">Your account has two-step sign-in on.</p>
+      <label for="tcode">6-digit code from your authenticator app</label><input id="tcode" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="11" spellcheck="false" placeholder="123 456" required><small class="login-hint">Lost your phone? Use one of your recovery codes.</small>
+      <p class="err" id="codeErr" hidden></p>
+      <button type="submit">Continue</button>
     </form>
     <form id="setupForm" hidden>
       <h2>Create the owner account</h2><p class="lead">First run. This account sees only its own data, and can add accounts for other people later.</p>

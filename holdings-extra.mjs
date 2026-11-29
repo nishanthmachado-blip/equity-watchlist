@@ -160,10 +160,11 @@ export function parseCas(lines) {
   let amc = null, folio = null, cur = null;
   const finish = () => { if (cur && cur.units > 0 && cur.nav > 0 && !(Math.abs(cur.units * cur.nav - (cur.value || 0)) <= Math.max(1, cur.units * cur.nav * 0.02))) cur.value = cur.units * cur.nav; // a cut-off or misread value
     if (cur && (cur.units > 0 || cur.value > 0)) { const prev = funds.find(f => f.isin === cur.isin && f.folio === cur.folio); if (prev) Object.assign(prev, cur); else funds.push(cur); } cur = null; };
-  let lineNow = "", statementTo = null;
+  let lineNow = "", statementTo = null, pan = null;
   const amount = re => { const m = lineNow.match(re); return m ? num(m[1]) : null; };
   for (let i = 0; i < L.length; i++) {
     const line = L[i]; lineNow = line;
+    if (!pan) { const pm = line.match(/\bPAN\s*:?\s*([A-Z]{5}[0-9]{4}[A-Z])\b/); if (pm) pan = pm[1]; } // whose statement (the server keeps only a hash)
     const per = line.match(/(\d{1,2}-[A-Za-z]{3}-\d{4})\s+(?:To|to|-)\s+(\d{1,2}-[A-Za-z]{3}-\d{4})/); if (per && !statementTo) statementTo = isoDay(per[2]);
     if (/^\s*[A-Za-z0-9 &.()'-]{3,60}Mutual Fund\s*$/i.test(line) && !/ISIN/i.test(line)) { amc = line.trim(); continue; }
     const f = line.match(/Folio\s*(?:No\.?|Number)?\s*[:.]?\s*([0-9A-Z]+(?:\s*\/\s*[0-9A-Z]+)?)/i);
@@ -194,7 +195,7 @@ export function parseCas(lines) {
     const v = amount(/(?:Market|Valuation)\s+Value\s+(?:on|as\s+on)\s+\d{1,2}-[A-Za-z]{3}-\d{4}\s*:?\s*(?:INR|Rs\.?|₹)?\s*([\d,]+\.?\d*)/i); if (v !== null) cur.value = v;
   }
   finish();
-  return { funds: funds.filter(f => f.units > 0).map(f => ({ ...f, units: r4(f.units), nav: r4(f.nav), cost: r2(f.cost), value: r2(f.value) })), statementTo };
+  return { funds: funds.filter(f => f.units > 0).map(f => ({ ...f, units: r4(f.units), nav: r4(f.nav), cost: r2(f.cost), value: r2(f.value) })), statementTo, pan };
 }
 
 // CSV / Excel / pasted rows of funds: name or ISIN, units, invested (folio optional)

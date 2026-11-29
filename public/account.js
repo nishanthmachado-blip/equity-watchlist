@@ -260,11 +260,13 @@
         <button type="button" class="ghost" data-a="check">🔒 Security check</button>
         <button type="button" class="ghost" data-a="backup">💾 Backup &amp; restore</button>
         ${standalone() ? "" : '<button type="button" class="ghost" data-a="install">📲 Install as an app</button>'}
-        ${owner ? '<button type="button" class="ghost" data-a="users">👥 Manage accounts</button>' : ""}
+        <button type="button" class="ghost" data-a="methods">🔗 Sign-in methods</button>
+        ${owner ? '<button type="button" class="ghost" data-a="users">👥 Manage accounts</button><button type="button" class="ghost" data-a="signup">🚪 Sign-up &amp; sign-in</button>' : ""}
+        <button type="button" class="ghost" data-a="tour">🎬 App tour</button>
         <button type="button" class="ghost" data-a="out">↪ Sign out</button></div>`,
       onOpen: box => box.querySelector(".acct-menu").addEventListener("click", e => {
         const a = e.target.closest("[data-a]")?.dataset.a; if (!a) return;
-        const run = { pw: changePassword, users: manageAccounts, out: signOut, backup: backupRestore, install, activity, mfa: twoStep, check: securityCheck }[a];
+        const run = { pw: changePassword, users: manageAccounts, out: signOut, backup: backupRestore, install, activity, mfa: twoStep, check: securityCheck, methods: () => people(x => x.methods()), signup: () => people(x => x.signupSettings()), tour: () => people(x => x.tour()) }[a];
         // Close this menu, then open the next dialog.
         box.closest(".ui-scrim").querySelector('[data-ui="ok"]').click(); setTimeout(run, 180);
       })
@@ -278,6 +280,21 @@
     b.innerHTML = `<span aria-hidden="true">👤</span> <span class="acct-name">${esc(me.name)}</span>`;
     b.onclick = openMenu; bar.prepend(b);
   }
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mountButton); else mountButton();
-  window.account = { openMenu, signOut, manageAccounts, changePassword, backupRestore, install, activity };
+  // people.js (+ screens.css): sign-up settings, sign-in methods, the welcome for new accounts; loaded on first use
+  let peopleJs = null;
+  const people = fn => (peopleJs ||= new Promise((ok, no) => {
+    if (!document.getElementById("screensCss")) { const l = document.createElement("link"); l.id = "screensCss"; l.rel = "stylesheet"; l.href = "screens.css"; document.head.appendChild(l); }
+    const sc = document.createElement("script"); sc.src = "people.js"; sc.onload = () => ok(window.people); sc.onerror = () => { peopleJs = null; no(new Error("could not load")); }; document.body.appendChild(sc);
+  })).then(fn).catch(e => window.toast?.(esc(e.message), { kind: "bad" }));
+  async function boot() {
+    mountButton();
+    const me = await window.meReady; if (!me.user) return;
+    const q = new URLSearchParams(location.search);
+    if (q.get("sso") === "linked") window.toast?.("Linked: you can now sign in with it.", { kind: "ok" });
+    if (q.get("sso_error")) window.toast?.(esc(q.get("sso_error")), { kind: "bad" });
+    if (q.has("sso") || q.has("sso_error")) history.replaceState(null, "", `/${location.hash}`);
+    if (me.need2fa || me.onboarding?.ask2fa || me.onboarding?.tour) setTimeout(() => people(x => x.welcome(me)), 600);
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
+  window.account = { openMenu, signOut, manageAccounts, changePassword, backupRestore, install, activity, twoStep };
 })();
