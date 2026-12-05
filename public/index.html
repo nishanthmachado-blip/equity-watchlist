@@ -32,6 +32,7 @@
       <button id="viewMuhurat" class="viewTab" data-goto="muhurat" title="Diwali Muhurat picks: held for the long run, CAGR year by year"><span class="ico" aria-hidden="true">🪔</span><span class="lbl">Muhurat picks</span></button>
       <button id="viewSectors" class="viewTab" data-goto="sectors" title="Sector performance: every NSE sector index and its stocks over 1 day to 1 year; export the leaders to TradingView"><span class="ico" aria-hidden="true">🧭</span><span class="lbl">Sector performance</span></button>
       <button id="viewScreens" class="viewTab" data-goto="screens" title="Stock screens: near all-time high with heavy volume, IPO winners, new highs; with a grid of charts"><span class="ico" aria-hidden="true">🔭</span><span class="lbl">Stock screens</span></button>
+      <button id="viewQuality" class="viewTab" data-goto="quality" title="Quality screens: the 5-rule check (ROE, ROCE, debt, P/E against its own history, profit growth; bank and NBFC versions) and GARP"><span class="ico" aria-hidden="true">🏅</span><span class="lbl">Quality screens</span></button>
       <button id="viewDesk" class="viewTab" data-goto="desk" title="Trade desk: market regime, risk, position size, your edge, setup backtests"><span class="ico" aria-hidden="true">🎯</span><span class="lbl">Trade desk</span></button>
       <button id="viewSwingBook" class="viewTab" data-goto="swingbook" title="Swing book: from your brokers' records"><span class="ico" aria-hidden="true">📗</span><span class="lbl">Swing book (brokers)</span></button>
       <button id="viewReturns" class="viewTab" data-goto="returns" title="Returns vs index"><span class="ico" aria-hidden="true">📈</span><span class="lbl">Returns vs index</span></button>
@@ -259,6 +260,10 @@
     <section id="scView" data-feature-view="screens" hidden>
       <section class="toolbar"><span class="hint">NSE stocks near their highs on heavy volume, recent IPOs holding above their price, fresh all-time highs. Pick a screen, or set your own filters.</span><button type="button" class="ghost" id="scReload">⟳ Refresh</button></section>
       <div id="scBody"><p class="hint">Loading…</p></div>
+    </section>
+    <section id="qlView" data-feature-view="quality" hidden>
+      <section class="toolbar"><span class="hint">Fundamentally strong stocks from the Nifty 500 and your own: the 5-rule check (with the bank and NBFC versions) and GARP, growth at a reasonable price. From Screener.in figures, checked in the background.</span></section>
+      <div id="qlBody"><p class="hint">Loading…</p></div>
     </section>
     <section id="dkView" data-feature-view="desk" hidden>
       <section class="toolbar"><span class="hint">Before a trade: is the market helping, how much is already at risk, how big may this one be. After: what your own trades and the setups' history say.</span><button type="button" class="ghost" id="dkReload">⟳ Refresh</button></section>
@@ -587,6 +592,7 @@
     </section>
 
     <section id="integrationsView" hidden>
+      <section class="report-card ss-card" id="ssCard" aria-live="polite"></section>
       <section class="report-grid two">
         <div class="report-card"><h3>Price sources</h3>
           <p class="hint">Prices refresh from the first working source, in this order. Google Finance is read from its public quote page (best effort: Google has no official API, so a layout change falls back to the next source). The 52-week range is taken from Yahoo or Google, because Kite's last-traded price has none.</p>

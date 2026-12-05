@@ -310,6 +310,40 @@
     } finally { if (btn.isConnected) { btn.textContent = old; btn.disabled = false; } }
   };
 
-  window.loadIntegrations = () => { renderSources(); renderKite(); renderBrokers(); };
+  // ---- StockScans research (MCP): connect, test, let Ask AI use it
+  let ssPoll = null;
+  async function renderStockScans(note = "") {
+    const box = $("#ssCard"); if (!box) return;
+    let st; try { st = await api("/api/stockscans/status"); } catch (e) { box.innerHTML = `<h3>🔎 StockScans research</h3><p class="hint">${esc(e.message)}</p>`; return; }
+    box.innerHTML = `<h3>🔎 StockScans research <span class="chip ${st.connected ? "v-under" : "v-none"}">${st.connected ? "Connected" : "Not connected"}</span></h3>
+      <p class="hint">Connect your StockScans account (stockscans.in, a free account works; daily limits depend on your plan). Ask AI can then read StockScans research on Indian companies (financials, 400+ ratios, peers, shareholding, insider and bulk deals, concall summaries, StockScans AI reports, results calendars, technicals), and each stock page gets a StockScans panel. Read-only: the app never saves or changes anything in StockScans, and sends it only company names and symbols, never your holdings.</p>
+      <div class="toolbar"><button type="button" class="${st.connected ? "ghost" : "primary"}" id="ssConnect">${st.connected ? "Reconnect" : "Connect StockScans"}</button>${st.connected ? '<button type="button" class="ghost" id="ssTest">Test connection</button><button type="button" class="ghost" id="ssOff">Disconnect</button>' : ""}
+        ${st.connected ? `<label class="hint ss-ai"><input type="checkbox" id="ssAi"${st.ai ? " checked" : ""}> Let Ask AI use StockScans</label>` : ""}</div>
+      ${st.connected && st.lastOk ? `<p class="hint">Last answered ${esc(new Date(st.lastOk).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }))} · ${st.tools.length} tools</p>` : ""}
+      <p class="hint" id="ssNote">${esc(note)}</p><div id="ssTools"></div>`;
+    $("#ssConnect").onclick = async () => {
+      const b = $("#ssConnect"); b.disabled = true; $("#ssNote").textContent = "Opening StockScans…";
+      const win = window.open("", "_blank"); // open now (a click) so the browser doesn't block it
+      try {
+        const r = await post("/api/stockscans/connect");
+        if (r.connected) { win?.close(); return renderStockScans("Connected."); }
+        if (win) win.location.href = r.authUrl; else location.href = r.authUrl;
+        $("#ssNote").textContent = "Log in to StockScans in the new tab and press Allow. This card updates by itself.";
+        clearInterval(ssPoll); let n = 0;
+        ssPoll = setInterval(async () => { n++; try { const s2 = await api("/api/stockscans/status"); if (s2.connected || n > 60) { clearInterval(ssPoll); renderStockScans(s2.connected ? "Connected. Press Test connection to see what StockScans offers." : "Still not connected: press Connect again."); } } catch { /* keep trying */ } }, 3000);
+      } catch (e) { win?.close(); $("#ssNote").textContent = e.message; }
+      finally { b.disabled = false; }
+    };
+    $("#ssTest")?.addEventListener("click", async () => {
+      $("#ssTools").innerHTML = '<p class="hint">Asking StockScans for its tools…</p>';
+      try {
+        const r = await api("/api/stockscans/test");
+        $("#ssTools").innerHTML = `<p class="hint">✓ StockScans answered with ${r.tools.length} tools. Tools marked "blocked" change something in StockScans and are never called.</p><div class="table-wrap"><table style="min-width:0"><thead><tr><th>Tool</th><th>What it does</th><th>Takes</th><th></th></tr></thead><tbody>${r.tools.map(t => `<tr><td><code>${esc(t.name)}</code></td><td>${esc(t.description)}</td><td>${esc(t.params.join(", "))}</td><td>${t.readOnly ? '<span class="chip v-under">reads</span>' : '<span class="chip v-rich">blocked</span>'}</td></tr>`).join("")}</tbody></table></div>`;
+      } catch (e) { $("#ssTools").innerHTML = `<p class="avoid">${esc(e.message)}</p>`; }
+    });
+    $("#ssOff")?.addEventListener("click", async () => { await post("/api/stockscans/disconnect").catch(() => {}); renderStockScans("Disconnected. To remove the app from StockScans too: StockScans → Profile → Connected apps."); });
+    $("#ssAi")?.addEventListener("change", async e => { await post("/api/stockscans/ai", { on: e.target.checked }).catch(() => {}); $("#ssNote").textContent = e.target.checked ? "Ask AI will use StockScans when it helps." : "Ask AI won't use StockScans."; });
+  }
+  window.loadIntegrations = () => { renderStockScans(); renderSources(); renderKite(); renderBrokers(); };
   if ($("#integrationsView") && !$("#integrationsView").hidden) window.loadIntegrations(); // loaded on demand: the tab is already open
 })();

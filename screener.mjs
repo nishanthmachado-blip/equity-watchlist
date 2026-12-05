@@ -158,6 +158,20 @@ export function parseScreener(html, stock, today = new Date().toISOString().slic
     if (dd && last(dd) !== null) entry.debtorDays = last(dd);
     if (id && last(id) !== null) entry.inventoryDays = last(id);
   }
+  // Quality / GARP screens: 5-year profit and sales growth (Screener's own "Compounded … Growth" figures when shown, else
+  // worked out from the yearly table), EPS growth, debt / equity, return on assets, and a lender's net / gross NPA.
+  const ranges = parseRanges(html), epsRow = onlyAnnual(pl, pick(pl, ["EPS in Rs", "EPS"]));
+  const pg5 = ranges["Compounded Profit Growth"]?.["5 Years"], sg5 = ranges["Compounded Sales Growth"]?.["5 Years"];
+  if (Number.isFinite(pg5)) entry.profitCagr5 = pg5; else if (np) entry.profitCagr5 = cagr(np, 5) ?? undefined;
+  if (Number.isFinite(sg5)) entry.salesCagr5 = sg5; else if (sales) entry.salesCagr5 = cagr(sales, 5) ?? undefined;
+  const roe5 = ranges["Return on Equity"]?.["5 Years"]; if (Number.isFinite(roe5)) entry.roe5 = roe5;
+  if (epsRow) { entry.epsCagr3 = cagr(epsRow, 3) ?? undefined; entry.epsCagr5 = cagr(epsRow, 5) ?? undefined; }
+  const eqCap = onlyAnnual(bs, pick(bs, ["Equity Capital", "Share Capital"])), borrowAny = borrow || onlyAnnual(bs, pick(bs, ["Borrowing"]));
+  const equity = last(eqCap) !== null && last(reserves) !== null && eqCap && reserves ? last(eqCap) + last(reserves) : null;
+  if (equity > 0 && last(borrowAny) !== null && borrowAny) entry.debtToEquity = round(last(borrowAny) / equity, 2);
+  const assets = onlyAnnual(bs, pick(bs, ["Total Assets", "Total Liabilities"]))?.filter(x => x !== null) || [];
+  if (assets.length && np && last(np) !== null) { const avgA = assets.length >= 2 ? (assets.at(-1) + assets.at(-2)) / 2 : assets.at(-1); if (avgA > 0) entry.roa = round(last(np) / avgA * 100, 2); }
+  if (qt) for (const [k, labels] of [["netNpa", ["Net NPA %", "Net NPA"]], ["grossNpa", ["Gross NPA %", "Gross NPA"]]]) { const row = pick(qt, labels); const v = row ? last(qIdx.map(i => row[i] ?? null).filter(x => x !== null)) : null; if (v !== null && v !== undefined) entry[k] = v; }
   // Promoter holding: quarterly shareholding table, latest vs 12 quarters earlier
   const shp = parseTable(section(html, "quarterly-shp") || section(html, "shareholding"));
   const prom = shp ? pick(shp, ["Promoters"]) : null;
@@ -179,6 +193,41 @@ export function parseScreener(html, stock, today = new Date().toISOString().slic
   return { entry, warnings, extra: parseScreenerExtra(html, top, pl) };
 }
 
+// Screener's small "ranges" tables under the P&L: { "Compounded Profit Growth": { "10 Years": 12, "5 Years": 15, … }, … }
+export function parseRanges(html) {
+  const out = {};
+  for (const m of String(html || "").matchAll(/<table[^>]*class=["'][^"']*ranges-table[^"']*["'][^>]*>([\s\S]*?)<\/table>/gi)) {
+    const title = text(m[1].match(/<th[^>]*>([\s\S]*?)<\/th>/i)?.[1] || ""); if (!title) continue;
+    const rows = {};
+    for (const r of m[1].matchAll(/<tr[^>]*>\s*<td[^>]*>([\s\S]*?)<\/td>\s*<td[^>]*>([\s\S]*?)<\/td>/gi)) { const k = text(r[1]).replace(/:\s*$/, ""), v = num(text(r[2])); if (k) rows[k] = v; }
+    out[title] = rows;
+  }
+  return out;
+}
+// Screener's P/E (or P/B) chart over 5 years carries a flat "Median PE" / "Median PBV" line: its value is the 5-year median.
+export function parseMedianChart(json, which = "pe") {
+  const ds = Array.isArray(json?.datasets) ? json.datasets : [], re = which === "pb" ? /median\s*(pbv|p\/?b|price to book)/i : /median\s*pe/i;
+  const d = ds.find(x => re.test(String(x.metric || x.label || "")));
+  const vals = (d?.values || []).map(v => Number(Array.isArray(v) ? v[1] : v)).filter(Number.isFinite);
+  return vals.length ? round(vals.at(-1), 1) : null;
+}
+// The 5-year median P/E (and P/B for lenders) from Screener's chart data; ids from the company page.
+export async function fetchMedianMultiples(ids, { pb = false, fetchImpl = fetch } = {}) {
+  const cd = screenerCooldown(); if (cd) throw new ScreenerBlocked(cd);
+  const out = { pe5y: null, pb5y: null };
+  const wanted = [["pe", "Price+to+Earning-Median+PE-EPS"], ...(pb ? [["pb", "Price+to+book+value-Median+PBV-Book+value"]] : [])];
+  for (const [k, q] of wanted) {
+    for (const id of [ids?.companyId, ids?.warehouseId].filter(Boolean)) {
+      await new Promise(res => setTimeout(res, 700));
+      const r = await sFetch(fetchImpl, `${SCREENER_BASE()}/api/company/${id}/chart/?q=${q}&days=1825&consolidated=true`, { headers: { "User-Agent": UA, Accept: "application/json", "Accept-Language": "en-US,en;q=0.9" }, signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(screenerConfig.timeoutMs) : undefined });
+      if (r.status === 429 || r.status === 403) { const until = sb.block(`HTTP ${r.status}`); throw new ScreenerBlocked(until, `HTTP ${r.status}`); }
+      if (!r.ok) continue;
+      let v = null; try { v = parseMedianChart(await r.json(), k); } catch { /* not JSON */ }
+      if (v !== null) { out[`${k}5y`] = v; break; }
+    }
+  }
+  return out;
+}
 // Extra facts the valuation model does not need but the stock card shows: Screener's page ids (for the peer table and the
 // price chart), the dividend yield and the yearly dividend per share (EPS × dividend payout %, from the P&L table).
 // The company's own website, from the links under its name ("company-links": website, BSE, NSE)

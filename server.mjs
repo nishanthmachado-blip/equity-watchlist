@@ -13,7 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { fetchFundamentalsForStock, yahooCooldown, yahooQuotes, yahooSummary, resetSession as resetYahooSession } from "./fundamentals-yahoo.mjs";
 import { MODEL, computeAll, computeValuation, sanitizeEntry, parseCsv, FIELDS } from "./valuation.mjs";
-import { fetchScreener, screenerCooldown, screenerConfig, fetchScreenerExtras, searchScreener, resetScreener, fetchScreenerPrice, fetchScreenerHtml } from "./screener.mjs";
+import { fetchScreener, screenerCooldown, screenerConfig, fetchScreenerExtras, fetchMedianMultiples, ScreenerBlocked, searchScreener, resetScreener, fetchScreenerPrice, fetchScreenerHtml } from "./screener.mjs";
 import { parseAbout, parseShareholding, institutionView, fundHolders, parseAnnouncements, parseNewsRss, pressure } from "./companyinfo.mjs";
 import { readSheetFile, sheetInfo, parseDelimited, extractHoldings, fundSummary, fundOverlap, indexWeights } from "./funds.mjs";
 import { fetchNseQuote, mergeNse, refreshFromNse, nseCooldown, fetchNseJson, fetchNseHistory, resetNse, lastNseStatus, NSE_ARCHIVE_BASE } from "./nse.mjs";
@@ -90,6 +90,8 @@ import { buildSplit, sanitizeInvestPlan, DEFAULT_INVEST_PLAN, investKey } from "
 import { exportRows, toCsvAll, toSheets, parseImport, spendKey } from "./expensesio.mjs";
 import { expenseInsights } from "./expinsights.mjs";
 import { dividendMonths } from "./divmonths.mjs";
+import { createStockScans, KINDS as SS_KINDS } from "./stockscans.mjs";
+import { fiveRules, garp as garpCheck, kindOf as qualityKind, qualityView, sanitizeSettings as qualitySettingsClean, DEFAULTS as QUALITY_DEFAULTS } from "./quality.mjs";
 import { defaultRate as growthRate, matchContributions, projectLines } from "./bucketgrowth.mjs";
 import { wealthPath, sanitizePath } from "./wealthpath.mjs";
 import { pickBreakouts, setupEvents, marketSection, harvestReminder, harvestEvent, harvestSection, sanitizeSetups } from "./setups.mjs";
@@ -190,6 +192,8 @@ const port = Number(process.env.PORT || 4173);
 const PUBLIC_URL = (process.env.PUBLIC_URL || `http://localhost:${port}`).replace(/\/+$/, "");
 const brokerMcpU = perUser(u => createBrokerMcp({ brokers: brokersU.get(), env: envFor(u), file: path.join(userDir(u), "broker-mcp.json"), redirectUri: () => `${PUBLIC_URL}/api/brokers/mcp/callback` }));
 const brokerMcp = brokerMcpU.proxy;
+// StockScans company research (stockscans.mjs): one StockScans login per app login, read-only tools
+const stockscansU = perUser(u => createStockScans({ file: path.join(userDir(u), "stockscans.json"), url: process.env.STOCKSCANS_MCP_URL || undefined }));
 const types = { ".webmanifest": "application/manifest+json", ".png": "image/png", ".svg": "image/svg+xml", ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8", ".mp4": "video/mp4", ".jpg": "image/jpeg", ".vtt": "text/vtt; charset=utf-8" };
 
 // Fields treated as "research judgement" for the change log. Price/updated/feedStatus/
@@ -1336,7 +1340,7 @@ async function syncKiteSlot(kc, slotId, slotLabel, label) {
 }
 
 // ---- Backup / restore: one JSON file with every file in your private folder ----
-const BACKUP_SECRET_FILES = /^(kite-session(-[\w-]+)?|kite-oauth(-[\w-]+)?|broker-sessions|broker-credentials|broker-mcp|notify|ai-keys?|login-2fa|cas-mail|secrets-key)\.json$/;
+const BACKUP_SECRET_FILES = /^(kite-session(-[\w-]+)?|kite-oauth(-[\w-]+)?|broker-sessions|broker-credentials|broker-mcp|stockscans|notify|ai-keys?|login-2fa|cas-mail|secrets-key)\.json$/;
 const BACKUP_NAME_RE = /^[a-z0-9][\w-]{0,60}\.json$/i;
 async function makeBackup(includeSecrets) {
   const dir = userDir(), files = {};
@@ -2421,6 +2425,68 @@ async function trackedStocks() {
   for (const x of stocks) if (x.price > 0) prices.set(symOf(x), x.price);
   for (const a of Object.values(hold.accounts || {})) for (const h of a.holdings || []) if (h.lastPrice > 0 && !prices.has(String(h.symbol).toUpperCase())) prices.set(String(h.symbol).toUpperCase(), h.lastPrice);
   return { where, qty, names, prices };
+}
+// ---- Quality screens (quality.mjs): the 5-rule check and GARP over the Nifty 500 and your own stocks ----
+// Shared public data (company figures from Screener.in) in DATA_DIR; which stocks a user follows never leaves their own view:
+// the page shows the Nifty 500 plus that login's watchlist / holdings only. Built in the background, one stock every few
+// seconds, resumable; a stock is re-read after 7 days.
+const qualityFile = path.join(DATA_DIR, "quality-cache.json");
+const QUALITY_FIELDS = ["companyName", "price", "pe", "pb", "roe", "roce", "debtToEquity", "profitCagr5", "profitCagr3", "salesCagr3", "salesCagr5", "epsCagr3", "epsCagr5", "roe5", "roa", "netNpa", "grossNpa", "sectorPe", "cfoToProfit3", "marketCap", "niLatest", "profile", "sector", "industry", "asOf"];
+const QUALITY_TTL = 7 * 864e5, QUALITY_SPACING = () => Number(process.env.QUALITY_SPACING_MS ?? 3000);
+let qualityMem = null, qualityJob = null;
+const qualityStore = async () => (qualityMem ||= await readJson(qualityFile, { stocks: {}, run: null, wanted: [] }));
+const qualityFacts = entry => Object.fromEntries(QUALITY_FIELDS.filter(k => entry?.[k] !== undefined && entry?.[k] !== null).map(k => [k, entry[k]]));
+// the Nifty 500 list: a page reads what is saved (and asks NSE in the background); the background check waits for it
+async function nifty500({ wait = false } = {}) {
+  let c = (await idxStore()).lists[normIndex("NIFTY 500")] || null;
+  if (wait) c = (await indexData("NIFTY 500").catch(() => ({ cached: c }))).cached || c;
+  else if (!c || Date.now() - (c.at || 0) > idxTtl()) indexData("NIFTY 500").catch(() => {});
+  return (c?.rows || []).map(r => String(r.symbol || "").toUpperCase()).filter(Boolean);
+}
+// read one stock's figures (+ its 5-year median P/E, and P/B for lenders) into the shared cache
+async function qualityFetchOne(sym) {
+  const st = await qualityStore(), { entry, extra } = await fetchScreener({ marketSymbol: sym });
+  const facts = qualityFacts(entry); let mult = {};
+  try { mult = await fetchMedianMultiples(extra || {}, { pb: qualityKind(facts) !== "general" }); } catch (e) { if (e instanceof ScreenerBlocked) throw e; }
+  if (mult.pe5y !== null && mult.pe5y !== undefined) facts.pe5y = mult.pe5y;
+  if (mult.pb5y !== null && mult.pb5y !== undefined) facts.pb5y = mult.pb5y;
+  st.stocks[sym] = { at: Date.now(), name: entry.companyName || sym, facts };
+  return st.stocks[sym];
+}
+function runQualityBuild({ force = false } = {}) {
+  if (qualityJob) return qualityJob;
+  qualityJob = (async () => {
+    const st = await qualityStore(), syms = [...new Set([...(await nifty500({ wait: true })), ...(st.wanted || [])])];
+    const due = syms.filter(s => { const e = st.stocks[s]; if (!e) return true; if (e.error && !e.facts && Date.now() - (e.errAt || 0) < 864e5) return false; return force || Date.now() - (e.at || 0) > QUALITY_TTL; });
+    st.run = { startedAt: Date.now(), total: due.length, done: 0, running: true, paused: null, universe: syms.length };
+    for (const sym of due) {
+      if (screenerCooldown()) { st.run.paused = screenerCooldown(); break; }
+      try { await qualityFetchOne(sym); }
+      catch (e) { if (e instanceof ScreenerBlocked) { st.run.paused = screenerCooldown() || Date.now() + 10 * 60e3; break; } st.stocks[sym] = { ...(st.stocks[sym] || {}), error: String(e.message).slice(0, 160), errAt: Date.now() }; }
+      st.run.done++;
+      if (st.run.done % 10 === 0) await writeJson(qualityFile, st);
+      await new Promise(r => setTimeout(r, QUALITY_SPACING()));
+    }
+    st.run.running = false; st.run.finishedAt = Date.now(); await writeJson(qualityFile, st);
+  })().catch(e => console.warn(`[quality] ${e.message}`)).finally(() => { qualityJob = null; });
+  return qualityJob;
+}
+const qualitySettingsFile = () => userFile("quality-settings.json");
+async function qualityPage(q) {
+  const [st, mine, nl, settings] = await Promise.all([qualityStore(), trackedStocks(), nifty500(), readJson(qualitySettingsFile(), null)]);
+  const s = qualitySettingsClean(settings || {}), own = new Set([...mine.where.keys()]);
+  // your own stocks join the background list (only their public figures are kept, never who follows them)
+  const newOwn = [...own].filter(x => !nl.includes(x) && !(st.wanted || []).includes(x));
+  if (newOwn.length) st.wanted = [...new Set([...(st.wanted || []), ...newOwn])].slice(-2000);
+  const universe = [...new Set([...nl, ...own])];
+  // start / resume in the background: never on a page request in tests or when the owner switched auto-fetching off
+  const stale = universe.some(x => !st.stocks[x] || Date.now() - (st.stocks[x].at || 0) > QUALITY_TTL);
+  if (!qualityJob && stale && process.env.AUTO_FUNDAMENTALS !== "0" && !(st.run?.paused > Date.now()) && !(st.run?.startedAt > Date.now() - 30 * 60e3 && !st.run?.running && st.run?.finishedAt > Date.now() - 30 * 60e3)) runQualityBuild();
+  const stocks = universe.map(x => ({ symbol: x, name: st.stocks[x]?.name || mine.names.get(x) || x, facts: st.stocks[x]?.facts || null, at: st.stocks[x]?.at || null, mine: own.has(x) }));
+  const rows = qualityView(stocks, { mode: q.mode, size: q.size, show: q.show, kind: q.kind, settings: s });
+  const checked = stocks.filter(x => x.facts).length;
+  return { mode: q.mode, size: q.size, show: q.show, kind: q.kind, rows: rows.slice(0, 400), count: rows.length, settings: s, defaults: QUALITY_DEFAULTS,
+    progress: { checked, universe: universe.length, nifty500: nl.length, mine: own.size, running: !!qualityJob, done: st.run?.done ?? 0, total: st.run?.total ?? 0, paused: st.run?.paused > Date.now() ? st.run.paused : null, finishedAt: st.run?.finishedAt || null, spacingMs: QUALITY_SPACING() } };
 }
 async function upcomingEvents({ pastDays = 3, aheadDays = 30 } = {}) {
   const [ce, { where, qty, names }] = await Promise.all([corpEvents(), trackedStocks()]);
@@ -4024,7 +4090,19 @@ async function aiSnapshot() {
   };
 }
 async function aiTool(name, input = {}) {
+  if (name.startsWith("stockscans__")) { // StockScans research (only what the AI sends: a company, symbol or filter)
+    const ss = stockscansU.get(), t = (await ss.aiTools()).find(x => x.name === name);
+    if (!t) return { error: "StockScans is not connected (Settings → StockScans)." };
+    const r = await ss.call(t.real, input); return { source: "StockScans", answer: r.json ?? r.text };
+  }
   const sym = String(input.symbol || "").toUpperCase().replace(/[^A-Z0-9&-]/g, "").slice(0, 20);
+  if (name === "quality_check") {
+    if (!sym) return { error: "symbol needed" };
+    const st = await qualityStore(), set = qualitySettingsClean((await readJson(qualitySettingsFile(), null)) || {});
+    let e = st.stocks[sym]; if (!e?.facts) { try { e = await qualityFetchOne(sym); await writeJson(qualityFile, st); } catch (err) { return { error: `No figures for ${sym}: ${err.message}` }; } }
+    const pick = r => ({ kind: r.kind, passed: r.passed, total: r.total, verdict: r.verdict, rules: r.rules.map(x => ({ rule: x.label, value: x.shown, needs: x.need, pass: x.pass })) });
+    return { symbol: sym, name: e.name, asOf: e.facts.asOf, fiveRules: pick(fiveRules(e.facts, set)), garp: { ...pick(garpCheck(e.facts, set)), peg: garpCheck(e.facts, set).peg, core: garpCheck(e.facts, set).core } };
+  }
   if (name === "stock_detail") {
     if (!sym) return { error: "symbol needed" };
     const [{ rows }, scan, ce, bars] = await Promise.all([computeRows(), readJson(swingScanFile, { snaps: {} }), corpEvents(), eodBars(sym)]);
@@ -4123,12 +4201,14 @@ async function aiChat(req, res, b) {
     send("status", { text: "Reading your portfolio…" });
     const context = buildContext(await aiSnapshot(), { privacy: st.privacy });
     const focus = b.focus?.symbol ? `\n\nThe user asked this from the ${String(b.focus.where || "app").slice(0, 30)} screen about ${String(b.focus.symbol).toUpperCase().slice(0, 20)}.` : "";
-    const system = [{ type: "text", text: AI_SYSTEM }, { type: "text", text: `# The user's portfolio now\n${context}`, cache_control: { type: "ephemeral" } }];
+    const ssTools = (await stockscansU.get().aiTools().catch(() => [])).map(({ real, ...t }) => t), allTools = [...AI_TOOLS, ...ssTools];
+    const ssNote = ssTools.length ? "\n\n# StockScans\nThe tools starting stockscans__ read StockScans (stockscans.in) research on Indian listed companies: financials, ratios, peers, shareholding, deals, concall summaries, reports, calendars, technicals. Send them only a company name, NSE symbol or screen filter, never the user's quantities, amounts, account names or anything else from the portfolio. Say \"from StockScans\" when an answer uses them." : "";
+    const system = [{ type: "text", text: AI_SYSTEM + ssNote }, { type: "text", text: `# The user's portfolio now\n${context}`, cache_control: { type: "ephemeral" } }];
     const messages = [...chat.messages.slice(-16).map(m => ({ role: m.role, content: m.text })), { role: "user", content: question + focus }];
     const usage = { input: 0, output: 0, cacheRead: 0 }, tools = [];
     let answer = "";
     if (other) { // OpenAI-compatible provider: same snapshot, same tools, in that API's shape
-      const msgs = [{ role: "system", content: `${AI_SYSTEM}\n\n# The user's portfolio now\n${context}` }, ...messages.map(m => ({ role: m.role, content: typeof m.content === "string" ? m.content : JSON.stringify(m.content) }))], oaTools = toOpenAiTools(AI_TOOLS);
+      const msgs = [{ role: "system", content: `${AI_SYSTEM}${ssNote}\n\n# The user's portfolio now\n${context}` }, ...messages.map(m => ({ role: m.role, content: typeof m.content === "string" ? m.content : JSON.stringify(m.content) }))], oaTools = toOpenAiTools(allTools);
       for (let round = 0; round < 6; round++) {
         send("status", { text: round ? "Thinking it through…" : `Asking ${AI_PROVIDERS[provider].label.split(" (")[0]}…` });
         const out = await openAiStream({ provider, base: pBase, key: pKey, model: pModel, messages: msgs, tools: oaTools, maxTokens: st.maxAnswerTokens, signal: ac.signal, onText: t => { answer += t; send("delta", { text: t }); } });
@@ -4145,7 +4225,7 @@ async function aiChat(req, res, b) {
     }
     for (let round = 0; round < 6 && !other; round++) {
       send("status", { text: round ? "Thinking it through…" : "Asking Claude…" });
-      const out = await anthropicStream({ key: k.key, model: st.model, system, messages, tools: AI_TOOLS, maxTokens: st.maxAnswerTokens, signal: ac.signal, onText: t => { answer += t; send("delta", { text: t }); } });
+      const out = await anthropicStream({ key: k.key, model: st.model, system, messages, tools: allTools, maxTokens: st.maxAnswerTokens, signal: ac.signal, onText: t => { answer += t; send("delta", { text: t }); } });
       usage.input += out.usage.input + out.usage.cacheWrite; usage.cacheRead += out.usage.cacheRead; usage.output += out.usage.output;
       const calls = out.content.filter(c => c.type === "tool_use");
       if (out.stop_reason !== "tool_use" || !calls.length) break;
@@ -4489,6 +4569,23 @@ async function appHandler(req, res, url) {
     const myPending = stocks => stocks.filter(x => livePending.has(`${x.exchange || "NSE"}:${symOf(x)}`)).length;
     // Results, dividends, bonuses for everything you track, next 30 days (and the last few)
     if (url.pathname === "/api/events/upcoming" && req.method === "GET") return reply(res, 200, await upcomingEvents());
+    if (url.pathname === "/api/quality" && req.method === "GET") {
+      const p = k => url.searchParams.get(k), pickOf = (v, list, d) => (list.includes(v) ? v : d);
+      return reply(res, 200, await qualityPage({ mode: pickOf(p("mode"), ["rules", "garp"], "rules"), size: pickOf(p("size"), ["all", "large", "mid", "small", "mine"], "all"), show: pickOf(p("show"), ["pass", "near", "all"], "pass"), kind: pickOf(p("kind"), ["all", "general", "bank", "nbfc"], "all") }));
+    }
+    if (url.pathname === "/api/quality/stock" && req.method === "GET") { // one stock, read now if it was never checked
+      const sym = String(url.searchParams.get("symbol") || "").toUpperCase().replace(/[^A-Z0-9&-]/g, "").slice(0, 20);
+      if (!sym) return reply(res, 400, { message: "Enter an NSE symbol." });
+      const st = await qualityStore(), s = qualitySettingsClean((await readJson(qualitySettingsFile(), null)) || {});
+      let e = st.stocks[sym];
+      if (!e?.facts || url.searchParams.get("fresh") === "1") {
+        try { e = await Promise.race([qualityFetchOne(sym), new Promise((_, no) => setTimeout(() => no(new Error("Screener.in is slow right now: try again in a minute.")), 25000).unref())]); await writeJson(qualityFile, st); }
+        catch (err) { return reply(res, err instanceof ScreenerBlocked ? 429 : 502, { message: err.message }); }
+      }
+      return reply(res, 200, { symbol: sym, name: e.name, at: e.at, facts: e.facts, rules: fiveRules(e.facts, s), garp: garpCheck(e.facts, s) });
+    }
+    if (url.pathname === "/api/quality/settings" && req.method === "POST") { const s = qualitySettingsClean(await readBody(req)); await writeJson(qualitySettingsFile(), s); return reply(res, 200, { settings: s }); }
+    if (url.pathname === "/api/quality/run" && req.method === "POST") { const b = await readBody(req); runQualityBuild({ force: !!b.force }); return reply(res, 200, { started: true }); }
     if (url.pathname === "/api/events/dividend-months" && req.method === "GET") { // dividends by calendar month: who pays in Jan, Feb…
       const scope = url.searchParams.get("scope") === "all" ? "all" : "held", { where, qty, names, prices } = await trackedStocks();
       const syms = [...where.keys()].filter(s => scope === "all" || where.get(s).has("holding") || where.get(s).has("swing"));
@@ -4686,6 +4783,34 @@ async function appHandler(req, res, url) {
       return reply(res, 200, await thesisView());
     }
     if (url.pathname === "/api/holdings" && req.method === "GET") return reply(res, 200, await kiteHoldingsView());
+    if (url.pathname.startsWith("/api/stockscans/")) {
+      const ss = stockscansU.get(), op = url.pathname.slice("/api/stockscans/".length);
+      const fail = e => reply(res, e.authRequired ? 401 : 502, { message: e.authRequired ? "StockScans needs you to log in again: press Connect." : e.network ? `StockScans could not be reached: ${e.message}` : e.message, loginRequired: !!e.authRequired });
+      if (op === "callback" && req.method === "GET") { // StockScans' Allow page sends the browser back here
+        const code = url.searchParams.get("code"), state = url.searchParams.get("state"), err = url.searchParams.get("error_description") || url.searchParams.get("error");
+        const page = (ok, msg) => reply(res, ok ? 200 : 400, `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${ok ? "StockScans connected" : "StockScans login did not finish"}</title><body style="font:15px system-ui;margin:40px auto;max-width:560px;padding:0 16px"><h2>${ok ? "✓ StockScans connected" : "Login did not finish"}</h2><p>${String(msg).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c])}</p><p><a href="/#settings">Back to the app</a></p>`, "text/html; charset=utf-8");
+        if (err) return page(false, `StockScans said: ${err}`);
+        if (!code || !ss.ownsState(state)) return page(false, "This login link is old or was started from another login. Press Connect again in Settings.");
+        try { await ss.finish({ code, state }); return page(true, "Ask AI can now read StockScans research, and stock pages show a StockScans panel. You can close this tab."); }
+        catch (e) { return page(false, e.message); }
+      }
+      try {
+        if (op === "status" && req.method === "GET") return reply(res, 200, ss.status());
+        if (op === "kinds" && req.method === "GET") return reply(res, 200, { connected: ss.connected(), kinds: ss.connected() ? await ss.kinds() : [] });
+        if (op === "test" && req.method === "GET") return reply(res, 200, { ...ss.status(), tools: await ss.test() });
+        if (req.method !== "POST") return reply(res, 405, { message: "Use POST." });
+        const b = await readBody(req);
+        if (op === "connect") return reply(res, 200, await ss.connect({ redirectUri: `${baseOf(req)}/api/stockscans/callback` }));
+        if (op === "disconnect") { await ss.disconnect(); return reply(res, 200, ss.status()); }
+        if (op === "ai") { await ss.setAi(b.on); return reply(res, 200, ss.status()); }
+        if (op === "lookup") {
+          const symbol = String(b.symbol || "").toUpperCase().replace(/[^A-Z0-9&-]/g, "").slice(0, 20), kind = String(b.kind || "");
+          if (!symbol || !SS_KINDS[kind]) return reply(res, 400, { message: "Pick a stock and what to look up." });
+          return reply(res, 200, await ss.lookup({ kind, symbol, company: String(b.company || "").slice(0, 80) || null }));
+        }
+        return reply(res, 404, { message: "Unknown StockScans action." });
+      } catch (e) { return fail(e); }
+    }
     if (url.pathname.startsWith("/api/brokers/")) {
       // Angel One / Dhan / Groww: read-only login, holdings sync and disconnect (brokers.mjs). Secrets stay in .env.
       const fail = e => reply(res, e.setup ? 400 : e.loginRequired || e.authRequired ? 401 : 502, { message: e.message, loginRequired: !!(e.loginRequired || e.authRequired), loginUrl: e.loginUrl || null });

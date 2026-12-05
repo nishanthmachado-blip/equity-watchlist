@@ -544,3 +544,37 @@ table.xi-t{min-width:0!important}table.xi-every{min-width:640px!important}.xi-sp
 .dm-sure{background:color-mix(in srgb,#257de0 16%,transparent);color:#1d64b5}[data-theme="dark"] .dm-sure{color:#8cc0ff}.dm-gone{opacity:.75}
 .dm-old td{opacity:.6}.dm-sep td{font-size:11.5px;font-weight:600;opacity:.75;background:transparent!important}
 @media (max-width:640px){.dm-chips{grid-template-columns:repeat(6,minmax(0,1fr))}.dm-bar{height:40px}.ev-mode{flex:1 1 100%;margin-right:0}}
+/* StockScans: Settings card and the stock card panel */
+.ss-card{margin-bottom:14px}.ss-ai{display:inline-flex;align-items:center;gap:6px;margin-left:4px}
+.ss-sec{margin-top:12px}.ss-kinds{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 8px}.ss-k{padding:6px 12px;font-size:13px}
+.ss-k.on{border-color:var(--accent,#257de0);background:color-mix(in srgb,var(--accent,#257de0) 10%,transparent)}
+.ss-text{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13.5px;line-height:1.5;max-height:420px;overflow:auto;padding:10px 12px;border-radius:10px;background:color-mix(in srgb,var(--line,#dce4ee) 30%,transparent)}
+/* Quality screens (quality.js): 5-rule check and GARP */
+.ql .ql-seg{flex:0 1 auto;margin:0 0 8px}.ql .ql-seg button{padding:8px 14px;flex-direction:row;align-items:center}
+.ql-filters{display:flex;flex-wrap:wrap;gap:4px 14px}.ql-filters .ql-seg button{padding:6px 11px;font-size:13px}
+.ql-prog{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:4px 0 12px}.ql-prog .hint{flex:1 1 260px}
+.ql-bar{flex:1 1 100%;height:6px;border-radius:99px;background:color-mix(in srgb,var(--line,#dce4ee) 70%,transparent);overflow:hidden}.ql-bar i{display:block;height:100%;background:var(--accent,#257de0);border-radius:99px}
+.ql-check{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:4px 0 8px}.ql-check input{flex:0 1 240px;min-width:0;text-transform:uppercase}
+.ql-head{margin-top:14px}
+.ql-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.ql-row{display:grid;grid-template-columns:minmax(190px,260px) 1fr;gap:6px 14px;padding:10px 12px;border:1px solid var(--line,#dce4ee);border-radius:14px;background:var(--card-bg,#fff)}
+.ql-who{display:flex;flex-direction:column;gap:1px;min-width:0}.ql-who small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ql-who .chip{align-self:flex-start;margin:2px 0}
+.ql-sym{font-weight:700;font-size:15px;text-align:left;padding:0;background:none;border:0;color:var(--accent,#257de0);cursor:pointer;align-self:flex-start;min-height:24px}
+.ql-verdict{font-size:12px;font-weight:700;margin-top:3px;opacity:.85}.ql-verdict.all{color:var(--good,#15803d);opacity:1}
+.ql-chips{display:flex;flex-wrap:wrap;gap:6px;align-content:center}
+.ql-chip{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:99px;font-size:12.5px;border:1px solid var(--line,#dce4ee);white-space:nowrap}
+.ql-chip b{font-weight:600;opacity:.75}.ql-chip i,.ql-card i{font-style:normal;font-weight:800}
+.ql-chip.ok{background:var(--good-bg,#e7f6ec);border-color:transparent}.ql-chip.no{background:var(--bad-bg,#fdecec);border-color:transparent}.ql-chip.na{opacity:.7}
+.ql-ok{color:var(--good,#15803d)}.ql-no{color:var(--bad,#b91c1c)}.ql-na{color:var(--muted,#64748b)}
+.ql-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin:6px 0 4px}.ql-cardhead{grid-column:1/-1;margin:0}
+.ql-card{border:1px solid var(--line,#dce4ee);border-radius:14px;padding:10px 14px;background:var(--card-bg,#fff)}.ql-card h4{margin:2px 0 8px;display:flex;flex-wrap:wrap;gap:8px;align-items:baseline}
+.ql-card ol{list-style:none;margin:0;padding:0;display:grid;gap:6px}.ql-card li{display:grid;grid-template-columns:1fr auto 20px;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid color-mix(in srgb,var(--line,#dce4ee) 60%,transparent)}
+.ql-card li:last-child{border-bottom:0}.ql-card li span{display:flex;flex-direction:column}.ql-card li small{opacity:.7;font-size:11.5px}.ql-card li strong{font-size:16px;font-variant-numeric:tabular-nums}
+.ql-help,.ql-set{margin-top:14px}.ql-help p{font-size:13px;line-height:1.55}
+.ql-setgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:8px 0}.ql-setgrid fieldset{border:1px solid var(--line,#dce4ee);border-radius:12px;padding:8px 12px;display:grid;gap:6px;min-width:0}
+.ql-setgrid label{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px}.ql-setgrid input{width:90px;flex:none}
+@media (max-width:640px){.ql-row{grid-template-columns:1fr}.ql .ql-seg{flex:1 1 100%}}
+.ql .linklike{background:none;border:0;padding:0;color:var(--accent,#257de0);cursor:pointer;font:inherit;text-decoration:underline;min-height:24px}
+.ql-check input::placeholder{text-transform:none}
+.ql .ql-seg{flex-wrap:wrap}.ql-setgrid label{display:grid;grid-template-columns:minmax(0,1fr) 90px;min-width:0}.ql-setgrid input{width:100%;min-width:0;box-sizing:border-box}.ql-setgrid fieldset{overflow:hidden}
+@media (max-width:420px){.ql-filters .ql-seg button{padding:6px 9px;font-size:12.5px}}

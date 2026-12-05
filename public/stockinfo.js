@@ -16,7 +16,7 @@
       const r = await fetch(`/api/stock/info?symbol=${encodeURIComponent(symbol)}&name=${encodeURIComponent(name || "")}`, { credentials: "same-origin" }), d = await r.json();
       if (my !== seq || !document.getElementById("vsInfo")) return;
       if (!r.ok) throw new Error(d.message || `HTTP ${r.status}`);
-      render(box, d);
+      render(box, d); ssPanel(box, symbol, name);
       if (d.pending?.length && again < 3) setTimeout(() => { if (my === seq) load(symbol, name, again + 1); }, 4000);
     } catch (e) { if (my === seq) box.innerHTML = `<p class="hint">Company details unavailable: ${esc(e.message)}</p>`; }
   }
@@ -39,6 +39,33 @@
       <section class="si-sec"><h3>🏦 Are FIIs and DIIs buying?</h3>${inst}</section>
       <section class="si-sec"><h3>⚖️ Buying or selling pressure</h3>${press}</section>
       <p class="vs-fine">Sources: Screener (about, shareholding${d.sources.screener ? `, ${ago(new Date(d.sources.screener).toISOString())}` : ""}), NSE announcements, Google News, your Fund X-ray library. Public data, shared by all logins.</p>`;
+  }
+  // StockScans panel (when connected in Settings → Connect brokers): one tap per kind of research, answers kept a day
+  let ssKinds = null, ssAt = 0; const ssOut = new Map();
+  const md = t => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/^#{1,4}\s*(.+)$/gm, "<b>$1</b>");
+  const ssText = r => { const t = String(r.text || "").trim(); try { if (/^[[{]/.test(t)) return esc(JSON.stringify(JSON.parse(t), null, 1).replace(/[{}[\]",]/g, "").replace(/\n\s*\n/g, "\n")); } catch { /* not JSON */ } return md(t); };
+  async function ssPanel(box, symbol, name) {
+    try {
+      if (!ssKinds || Date.now() - ssAt > 10 * 60e3) { ssAt = Date.now(); ssKinds = (await (await fetch("/api/stockscans/kinds", { credentials: "same-origin" })).json()).kinds || []; }
+    } catch { ssKinds = []; }
+    if (!ssKinds.length || !box.isConnected) return;
+    const sec = document.createElement("section"); sec.className = "si-sec ss-sec";
+    const prev = ssOut.get(symbol);
+    sec.innerHTML = `<h3>🔎 StockScans <span class="hint">research from your StockScans account</span></h3><div class="ss-kinds">${ssKinds.map(k => `<button type="button" class="ghost ss-k${prev?.kind === k.kind ? " on" : ""}" data-ss-kind="${esc(k.kind)}">${esc(k.label)}</button>`).join("")}</div><div class="ss-out">${prev ? `<div class="ss-text">${ssText(prev)}</div><p class="hint">From StockScans (${esc(prev.tool)})${prev.cached ? " · saved earlier today" : ""}</p>` : ""}</div>`;
+    box.appendChild(sec);
+    sec.addEventListener("click", async e => {
+      const b = e.target.closest("[data-ss-kind]"); if (!b) return;
+      sec.querySelectorAll(".ss-k").forEach(x => x.classList.toggle("on", x === b));
+      const out = sec.querySelector(".ss-out"); out.innerHTML = `<p class="hint">Asking StockScans for ${esc(b.textContent)}…</p>`;
+      try {
+        const r = await fetch("/api/stockscans/lookup", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: b.dataset.ssKind, symbol, company: name || "" }) });
+        const d = await r.json(); if (!r.ok) throw new Error(d.message || `HTTP ${r.status}`);
+        ssOut.set(symbol, d); // the box may have been redrawn (news still loading) while StockScans answered: write into the one on screen
+        const cur = (out.isConnected ? out : document.querySelector("#vsInfo .ss-sec .ss-out")) || out;
+        cur.innerHTML = `<div class="ss-text">${ssText(d)}</div><p class="hint">From StockScans (${esc(d.tool)})${d.cached ? " · saved earlier today" : ""}</p>`;
+        cur.closest(".ss-sec")?.querySelectorAll(".ss-k").forEach(x => x.classList.toggle("on", x.dataset.ssKind === d.kind));
+      } catch (err) { const cur = (out.isConnected ? out : document.querySelector("#vsInfo .ss-sec .ss-out")) || out; cur.innerHTML = `<p class="avoid">${esc(err.message)}</p>`; }
+    });
   }
   window.loadStockInfo = load;
 })();

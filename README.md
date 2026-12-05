@@ -1,5 +1,25 @@
 # Equity Watchlist MVP
 
+## v5.87.0: Quality screens (5-rule check and GARP)
+
+New **🏅 Quality screens** tab (Find stocks group), over the Nifty 500 plus your own watchlist and holdings:
+
+- **5-rule check** for companies: ROE > 15%, ROCE > 20%, debt / equity < 0.5, P/E below its own 5-year median, 5-year profit growth > 10%. **Banks**: ROE ≥ 15%, ROA > 1.5%, net NPA < 1%, profit growth > 10%, P/B below its 5-year median. **NBFCs**: ROE > 15%, profit growth > 10%, P/E below its 5-year median, debt / equity < 6×, ROCE > 10%. Each stock shows every rule with its value and ✓ / ✗, and "Misses one: …" when it misses one.
+- **GARP** (growth at a reasonable price): PEG ≤ 1 (P/E ÷ the lower of 3- and 5-year profit growth), earnings growth 12–40%, sales growth ≥ 10%, ROE ≥ 15%, debt / equity ≤ 0.5, P/E not above its 5-year median (else its industry's), operating cash ≥ 0.7× profit. Lenders skip debt and cash.
+- Filter by size (large / mid / small by market-cap rank, or just yours), type (companies, banks, NBFCs) and show "Pass all", "Within one" or everything. **Check a stock** shows both screens for any NSE symbol. **Change the rules** to set your own thresholds (e.g. debt / equity under 1.5).
+- Figures from Screener.in company pages (now also read: 5-year profit and sales growth, EPS growth, debt / equity, ROA, net and gross NPA) and its 5-year median P/E and P/B. Checked in the background, one stock every few seconds (the first full pass takes about an hour), re-read weekly. Shared public data; which stocks you follow stays in your login.
+- Ask AI can run both checks for a stock (`quality_check`).
+
+## v5.86.0: StockScans research (MCP)
+
+Connect your **StockScans** account (stockscans.in; a free account works, daily limits depend on your plan) under **Connect brokers → 🔎 StockScans research**: press Connect, log in to StockScans, press Allow.
+
+- **Ask AI** can then read StockScans research on Indian companies: financials, 400+ ratios, peers, shareholding, insider and bulk deals, concall summaries, StockScans AI reports, results calendars, technicals. It says "from StockScans" when it uses them. Switch it off with "Let Ask AI use StockScans".
+- **Stock pages** get a StockScans panel: one tap for the concall summary, shareholding, insider and bulk deals, financials, peers, report or technicals (whichever StockScans offers). Answers are kept for a day to save your daily limit.
+- **Test connection** lists every StockScans tool and which ones the app may call.
+- Read-only: tools that save, change or delete anything in StockScans (it can save notes) are blocked. Only company names, symbols or screen filters are sent, never your holdings. The login is sealed at rest like your broker logins, per app login.
+- Disconnect here; to remove the app on StockScans' side too: StockScans → Profile → Connected apps.
+
 ## v5.85.0: Dividends by month, ⟳ Refresh on Mutual funds
 
 - **Results & dividends → 📅 Dividends by month:** tap any months (Jan, Feb, Jul, Nov… or Next 3 months / All 12 / Jan–Mar) to see which of your stocks pay then, the amount per share, what it comes to on your shares, the yield, and how regularly each has paid in that month ("6 of 7 yrs"). Each month's bar is what your shares are likely to earn: the ex-date and amount NSE has announced, else what the company paid in that month last year. Stocks that paid in a month before but not last year are listed separately and not counted. Switch between stocks you hold and everything you track; missing dividend history is fetched in the background.

@@ -195,7 +195,7 @@ export function createMcpClient({ label = "MCP server", transport, url, command,
   }
   return {
     label, transport,
-    async listTools() { return serial(async () => ((await call("tools/list", {}))?.tools || []).map(t => ({ name: t.name, description: (t.description || "").slice(0, 160), allowed: isAllowed(t.name), inputSchema: t.inputSchema || null }))); },
+    async listTools() { return serial(async () => ((await call("tools/list", {}))?.tools || []).map(t => ({ name: t.name, description: (t.description || "").slice(0, 160), fullDescription: (t.description || "").slice(0, 1000), annotations: t.annotations || null, allowed: isAllowed(t.name), inputSchema: t.inputSchema || null }))); },
     async callTool(name, args = {}) {
       if (!isAllowed(name)) throw new McpError(`Refusing to call "${name}": this app only uses read-only ${label} tools.`);
       return serial(async () => {
