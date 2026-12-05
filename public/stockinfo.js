@@ -42,8 +42,49 @@
   }
   // StockScans panel (when connected in Settings → Connect brokers): one tap per kind of research, answers kept a day
   let ssKinds = null, ssAt = 0; const ssOut = new Map();
-  const md = t => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/^#{1,4}\s*(.+)$/gm, "<b>$1</b>");
-  const ssText = r => { const t = String(r.text || "").trim(); try { if (/^[[{]/.test(t)) return esc(JSON.stringify(JSON.parse(t), null, 1).replace(/[{}[\]",]/g, "").replace(/\n\s*\n/g, "\n")); } catch { /* not JSON */ } return md(t); };
+  // StockScans answers come as Markdown (tables, lists, headings) or JSON: show them as tables and text
+  const inl = t => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  const isNum = c => /^[-+−]?\s*(₹\s*)?[\d,]+(\.\d+)?\s*(%|x|×|cr|l)?$/i.test(String(c).trim()) || /^[-—–]$/.test(String(c).trim());
+  // a cell as people read it: 120000 → 1,20,000; 2026-11-28 → 28 Nov 2026
+  const nice = c => { const t = String(c ?? "").trim(); if (/^-?\d{4,}(\.\d+)?$/.test(t) && !/^(19|20)\d{2}$/.test(t)) return Number(t).toLocaleString("en-IN", { maximumFractionDigits: 2 }); if (/^\d{4}-\d{2}-\d{2}(T[\d:.]+Z?)?$/.test(t)) return new Date(`${t.slice(0, 10)}T00:00:00Z`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }); return t; };
+  const tbl = (head, rows, more = 0) => {
+    const numCol = head.map((_, i) => { const v = rows.map(r => r[i]).filter(x => x !== undefined && String(x).trim() && !/^[-—–]$/.test(String(x).trim())); return v.length > 0 && v.filter(isNum).length >= v.length * 0.7; });
+    return `<div class="ss-tw"><table class="ss-tbl"><thead><tr>${head.map((h, i) => `<th class="${numCol[i] ? "num" : ""}">${inl(h)}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${head.map((_, i) => `<td class="${numCol[i] ? "num" : ""}">${inl(nice(r[i]))}</td>`).join("")}</tr>`).join("")}</tbody></table></div>${more ? `<p class="hint">${more} more rows not shown.</p>` : ""}`;
+  };
+  function mdHtml(t) {
+    const L = String(t || "").replace(/\r/g, "").split("\n"), out = []; let para = [], list = null;
+    const flush = () => { if (para.length) { out.push(`<p>${para.map(inl).join("<br>")}</p>`); para = []; } if (list) { out.push(`<${list.tag}>${list.items.map(x => `<li>${inl(x)}</li>`).join("")}</${list.tag}>`); list = null; } };
+    for (let i = 0; i < L.length; i++) {
+      const line = L[i], tl = line.trim();
+      if (/^\|.*\|$/.test(tl)) { // a pipe table
+        flush(); const rows = [];
+        for (; i < L.length && /^\|.*\|$/.test(L[i].trim()); i++) { const cells = L[i].trim().slice(1, -1).split("|").map(c => c.trim()); if (!cells.every(c => /^:?-{2,}:?$/.test(c))) rows.push(cells); }
+        i--; if (rows.length) out.push(tbl(rows[0], rows.slice(1, 41), Math.max(0, rows.length - 41)));
+        continue;
+      }
+      const h = tl.match(/^#{1,6}\s+(.*)$/); if (h) { flush(); out.push(`<h5>${inl(h[1])}</h5>`); continue; }
+      const b = tl.match(/^[-*•]\s+(.*)$/), n = tl.match(/^\d+[.)]\s+(.*)$/);
+      if (b || n) { para.length && flush(); const tag = b ? "ul" : "ol"; if (list && list.tag !== tag) flush(); (list ||= { tag, items: [] }).items.push((b || n)[1]); continue; }
+      if (!tl) { flush(); continue; }
+      if (list) flush();
+      para.push(tl);
+    }
+    flush(); return out.join("");
+  }
+  const label = k => String(k).replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").replace(/^./, c => c.toUpperCase());
+  const cell = v => (v === null || v === undefined ? "—" : typeof v === "object" ? JSON.stringify(v).slice(0, 120) : String(v));
+  function jsonHtml(j, depth = 0) {
+    if (Array.isArray(j)) {
+      if (j.length && j.every(x => x && typeof x === "object" && !Array.isArray(x))) { const cols = [...new Set(j.flatMap(x => Object.keys(x)))].slice(0, 10); return tbl(cols.map(label), j.slice(0, 40).map(x => cols.map(c => cell(x[c]))), Math.max(0, j.length - 40)); }
+      return `<ul>${j.slice(0, 40).map(x => `<li>${inl(cell(x))}</li>`).join("")}</ul>`;
+    }
+    if (j && typeof j === "object") {
+      const flat = Object.entries(j).filter(([, v]) => v === null || typeof v !== "object"), nested = Object.entries(j).filter(([, v]) => v && typeof v === "object");
+      return `${flat.length ? `<dl class="ss-dl">${flat.map(([k, v]) => `<dt>${esc(label(k))}</dt><dd>${typeof v === "string" && v.length > 80 ? mdHtml(v) : inl(cell(v))}</dd>`).join("")}</dl>` : ""}${nested.map(([k, v]) => depth > 2 ? `<p><b>${esc(label(k))}</b>: ${inl(cell(v))}</p>` : `<h5>${esc(label(k))}</h5>${jsonHtml(v, depth + 1)}`).join("")}`;
+    }
+    return inl(cell(j));
+  }
+  const ssText = r => { if (r.json && typeof r.json === "object") return jsonHtml(r.json); const t = String(r.text || "").trim(); try { if (/^[[{]/.test(t)) return jsonHtml(JSON.parse(t)); } catch { /* Markdown */ } return mdHtml(t); };
   async function ssPanel(box, symbol, name) {
     try {
       if (!ssKinds || Date.now() - ssAt > 10 * 60e3) { ssAt = Date.now(); ssKinds = (await (await fetch("/api/stockscans/kinds", { credentials: "same-origin" })).json()).kinds || []; }
@@ -64,7 +105,7 @@
         const cur = (out.isConnected ? out : document.querySelector("#vsInfo .ss-sec .ss-out")) || out;
         cur.innerHTML = `<div class="ss-text">${ssText(d)}</div><p class="hint">From StockScans (${esc(d.tool)})${d.cached ? " · saved earlier today" : ""}</p>`;
         cur.closest(".ss-sec")?.querySelectorAll(".ss-k").forEach(x => x.classList.toggle("on", x.dataset.ssKind === d.kind));
-      } catch (err) { const cur = (out.isConnected ? out : document.querySelector("#vsInfo .ss-sec .ss-out")) || out; cur.innerHTML = `<p class="avoid">${esc(err.message)}</p>`; }
+      } catch (err) { const cur = (out.isConnected ? out : document.querySelector("#vsInfo .ss-sec .ss-out")) || out; cur.innerHTML = `<p class="ss-err">StockScans couldn't answer ${esc(b.textContent)} for ${esc(symbol)}${/log in/i.test(err.message) ? ": connect it again under Connect brokers" : ""}.<small>${esc(String(err.message).replace(/For further information visit \S+/i, "").slice(0, 220))}</small></p>`; }
     });
   }
   window.loadStockInfo = load;

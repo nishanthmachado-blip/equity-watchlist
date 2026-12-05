@@ -299,7 +299,8 @@ export function hasFigures(html) {
   const pl = parseTable(section(html, "profit-loss")), sales = pl ? pick(pl, ["Sales", "Revenue"]) : null;
   return !!(sales && sales.some(x => x !== null && x !== 0));
 }
-export async function fetchScreener(stock, fetchImpl = fetch) {
+// peers: false skips the industry P/E lookup (one request less, for the background quality screens)
+export async function fetchScreener(stock, fetchImpl = fetch, { peers: wantPeers = true } = {}) {
   const sym = (stock.marketSymbol || stock.ticker || "").toUpperCase();
   if (!/^[A-Z0-9&-]+$/.test(sym)) throw new Error("bad symbol");
   const cd = screenerCooldown(); if (cd) throw new ScreenerBlocked(cd);
@@ -325,7 +326,7 @@ export async function fetchScreener(stock, fetchImpl = fetch) {
   html ??= await r.text();
   const out = parseScreener(html, stock);
   const wid = parseWarehouseId(html);
-  if (wid) {
+  if (wid && wantPeers) {
     try {
       await new Promise(res => setTimeout(res, 800));
       const pr = await get(`${SCREENER_BASE()}/api/company/${wid}/peers/`);

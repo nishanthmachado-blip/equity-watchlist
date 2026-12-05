@@ -36,36 +36,53 @@ export function pickTool(tools, kind) {
     if (!s) continue;
     if (k.avoid && (k.avoid.test(name) || k.avoid.test(desc.slice(0, 120)))) s -= 2;
     if (SEARCH.test(name)) s -= 1;
-    if (Object.keys(t.inputSchema?.properties || {}).some(p => /symbol|ticker|company|stock|name|query|isin|code|id$/i.test(p))) s += 0.5;
+    if (companyFields(t.inputSchema).length) s += 0.5; else s -= 5; // market-wide lists (every company's results) aren't about this stock
     if (s > bestScore) { best = t; bestScore = s; }
   }
   return bestScore >= 1 ? best : null;
 }
 export const searchTool = tools => tools.filter(isReadTool).find(t => SEARCH.test(t.name)) || tools.filter(isReadTool).find(t => SEARCH.test(t.fullDescription || t.description || ""));
 
-// Fill a tool's arguments for one company from its JSON schema: symbol-like fields get the NSE symbol, name / query
-// fields the company name (or symbol); an id the search step found goes into id-like fields; enums take their first value.
-export function argsFor(schema, { symbol, company, id = null } = {}) {
+// Which of a tool's fields name the company. StockScans uses e.g. companyKeys (a list of its own company keys); others take
+// symbol / ticker / company_id / query. → "symbol" | "key" | "name" | null
+export function fieldRole(k) {
+  if (/^(symbols?|tickers?|nse_?(symbol|code)s?|stock_?symbols?|scrips?|tradingsymbols?)$/i.test(k) || /symbol|ticker/i.test(k)) return "symbol";
+  if (/^(compan(y|ies)[_-]?(keys?|ids?|codes?|slugs?)|keys?|ids?|sid|slugs?|company_?id|companyId|isins?)$/i.test(k) || /compan(y|ies).*(key|id)/i.test(k)) return "key";
+  if (/^(compan(y|ies)|company_?names?|names?|query|q|search|stocks?|term|keyword|text)$/i.test(k)) return "name";
+  return null;
+}
+const isArr = p => (Array.isArray(p?.type) ? p.type.includes("array") : p?.type === "array") || !!p?.items;
+export const companyFields = schema => Object.keys(schema?.properties || {}).filter(k => fieldRole(k));
+// Fill a tool's arguments for one company from its JSON schema; list fields get a one-item list. key = the company's own
+// key / id from a search tool (falls back to the NSE symbol).
+export function argsFor(schema, { symbol, company, key = null } = {}) {
   const props = schema?.properties || {}, req = new Set(schema?.required || []), out = {};
   for (const [k, p] of Object.entries(props)) {
-    const type = Array.isArray(p?.type) ? p.type[0] : p?.type;
-    if (/^(symbol|ticker|nse_?symbol|nse_?code|stock_?symbol|scrip|tradingsymbol)$/i.test(k) || /symbol|ticker/i.test(k)) out[k] = symbol;
-    else if (id !== null && /(^id$|_id$|Id$|^sid$|^slug$|^code$)/.test(k)) out[k] = type === "number" || type === "integer" ? Number(id) : String(id);
-    else if (/^(company|company_?name|name|query|q|search|stock|term|keyword|text)$/i.test(k)) out[k] = company || symbol;
-    else if (/exchange/i.test(k) && (!p.enum || p.enum.includes("NSE"))) out[k] = "NSE";
+    const role = fieldRole(k), type = Array.isArray(p?.type) ? p.type.find(t => t !== "null") : p?.type;
+    let v;
+    if (role === "symbol") v = symbol;
+    else if (role === "key") v = key ?? symbol;
+    else if (role === "name") v = company || symbol;
+    if (v !== undefined) { if ((type === "number" || type === "integer") && Number.isFinite(Number(v))) v = Number(v); out[k] = isArr(p) ? [v] : v; continue; }
+    if (/exchange/i.test(k) && (!p.enum || p.enum.includes("NSE"))) out[k] = "NSE";
     else if (req.has(k) && Array.isArray(p?.enum) && p.enum.length) out[k] = p.enum[0];
     else if (req.has(k) && p?.default !== undefined) out[k] = p.default;
   }
   return out;
 }
-const needsId = schema => (schema?.required || []).some(k => /(^id$|_id$|Id$|^sid$|^slug$)/.test(k));
-// the first id-like value in a search answer
-export function findId(json, symbol) {
-  const list = Array.isArray(json) ? json : Array.isArray(json?.results) ? json.results : Array.isArray(json?.data) ? json.data : Array.isArray(json?.companies) ? json.companies : json ? [json] : [];
-  const pickId = o => { for (const [k, v] of Object.entries(o || {})) if (/(^id$|_id$|Id$|^sid$|^slug$)/.test(k) && (typeof v === "string" || typeof v === "number")) return v; return null; };
-  const exact = list.find(o => Object.values(o || {}).some(v => String(v).toUpperCase() === symbol));
-  return pickId(exact || list[0]);
+const needsKey = schema => Object.keys(schema?.properties || {}).some(k => fieldRole(k) === "key");
+// The company's key in a search answer: the object that names this symbol (anywhere in the reply), its key / id field.
+export function findKey(json, symbol, text = "") {
+  const objs = [], walk = (o, d = 0) => { if (!o || typeof o !== "object" || d > 5) return; if (Array.isArray(o)) { o.forEach(x => walk(x, d + 1)); return; } objs.push(o); Object.values(o).forEach(x => walk(x, d + 1)); };
+  walk(json);
+  const keyOf = o => { for (const [k, v] of Object.entries(o)) if ((typeof v === "string" || typeof v === "number") && fieldRole(k) === "key") return v; return null; };
+  const sym = String(symbol).toUpperCase(), names = o => Object.values(o).filter(v => typeof v === "string").map(v => v.toUpperCase());
+  const withKey = objs.filter(o => keyOf(o) !== null);
+  const exact = withKey.find(o => names(o).some(v => v === sym || v === `NSE:${sym}` || v.endsWith(`:${sym}`)));
+  if (exact || withKey.length) return keyOf(exact || withKey[0]);
+  return String(text).match(/company\s*_?keys?["':=\s|]+([A-Za-z0-9_.:-]{2,60})/i)?.[1] || null;
 }
+export const findId = findKey; // older name
 
 // file: the user's stockscans.json; redirect is decided per request (the app's address the user is on)
 export function createStockScans({ file, url: urlIn,  fetchImpl = fetch, now = () => Date.now(), timeoutMs = 30000, cacheMs = 24 * 3600e3 } = {}) {
@@ -93,6 +110,18 @@ export function createStockScans({ file, url: urlIn,  fetchImpl = fetch, now = (
     cache.set(key, { at: now(), value }); if (cache.size > 300) cache.delete(cache.keys().next().value);
     return value;
   }
+  // StockScans' own key for a company (from its search tool), remembered per symbol
+  async function companyKey(list, symbol, company) {
+    store.keys ||= {}; if (store.keys[symbol]) return store.keys[symbol];
+    const sTool = searchTool(list); if (!sTool) return null;
+    let k = null;
+    for (const q of [symbol, company].filter(Boolean)) {
+      const r = await call(sTool.name, argsFor(sTool.inputSchema, { symbol: q, company: q })).catch(() => null);
+      k = r ? findKey(r.json, symbol, r.text) : null; if (k !== null) break;
+    }
+    if (k !== null) { store.keys[symbol] = k; persist().catch(() => {}); }
+    return k;
+  }
   const connected = () => !!store.oauth?.tokens;
   return {
     url, connected,
@@ -115,10 +144,17 @@ export function createStockScans({ file, url: urlIn,  fetchImpl = fetch, now = (
     async lookup({ kind, symbol, company }) {
       const list = await tools(), t = pickTool(list, kind);
       if (!t) throw new McpError(`StockScans has no tool for ${KINDS[kind]?.label || kind}. Its tools: ${list.map(x => x.name).join(", ")}.`);
-      let id = null;
-      if (needsId(t.inputSchema)) { const s = searchTool(list); if (s) { const r = await call(s.name, argsFor(s.inputSchema, { symbol, company })); id = findId(r.json, symbol); } }
-      const r = await call(t.name, argsFor(t.inputSchema, { symbol, company, id }));
-      return { kind, label: KINDS[kind].label, tool: t.name, text: r.text, cached: !!r.cached };
+      const key = needsKey(t.inputSchema) ? await companyKey(list, symbol, company) : null;
+      const args = argsFor(t.inputSchema, { symbol, company, key });
+      let r;
+      try { r = await call(t.name, args); }
+      catch (e) { // the server says a field is missing that its schema didn't describe: fill it with the company and try once more
+        const miss = String(e.message).match(/\b([A-Za-z_][\w]*)\s+Field required/)?.[1] || String(e.message).match(/(?:missing|required)[^A-Za-z]+(?:field|argument|parameter)?\s*["'`]?([A-Za-z_]\w*)/i)?.[1];
+        if (!miss || miss in args || /Arguments$/.test(miss)) throw e;
+        const k2 = fieldRole(miss) === "symbol" ? symbol : await companyKey(list, symbol, company) ?? symbol;
+        r = await call(t.name, { ...args, [miss]: /s$/.test(miss) ? [k2] : k2 });
+      }
+      return { kind, label: KINDS[kind].label, tool: t.name, text: r.text, json: r.json, cached: !!r.cached };
     },
     // Ask AI: the read-only tools, in the shape the AI APIs take (names prefixed so they can't clash with the app's own)
     async aiTools() {

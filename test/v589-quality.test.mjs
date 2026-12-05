@@ -100,6 +100,7 @@ test("server: the background check reads Nifty 500 + your stocks from Screener.i
   let current = null;
   const scr = http.createServer((q, r) => {
     hits.push(q.url);
+    if (q.url.includes("/company/BLOCKED/")) { r.writeHead(429); return r.end(); }
     const m = q.url.match(/^\/company\/([A-Z&-]+)\//); if (m) { current = m[1]; if (!pages[m[1]]) { r.writeHead(404); return r.end(); } r.writeHead(200, { "Content-Type": "text/html" }); return r.end(pages[m[1]]); }
     if (q.url.includes("/chart/")) {
       const pb = /PBV/.test(q.url); r.writeHead(200, { "Content-Type": "application/json" });
@@ -109,7 +110,7 @@ test("server: the background check reads Nifty 500 + your stocks from Screener.i
   });
   await new Promise(r => scr.listen(0, "127.0.0.1", r));
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), "ew-589-")), port = await freePort(), dead = "http://127.0.0.1:9", base = `http://127.0.0.1:${port}`;
-  await fs.writeFile(path.join(dataDir, "index-cache.json"), JSON.stringify({ lists: { NIFTY500: { name: "NIFTY 500", at: Date.now() + 864e5, rows: ["POLYCAB", "TCS", "ICICIBANK"].map(symbol => ({ symbol })) } }, all: null }));
+  await fs.writeFile(path.join(dataDir, "index-cache.json"), JSON.stringify({ lists: { NIFTY500: { name: "NIFTY 500", at: Date.now() + 864e5, rows: [["POLYCAB", 6e4], ["TCS", 5e5], ["ICICIBANK", 9e5]].map(([symbol, ffmc]) => ({ symbol, ffmc })) } }, all: null }));
   const child = spawn(process.execPath, ["server.mjs"], { cwd: root, env: { ...process.env, PORT: String(port), DATA_DIR: dataDir, SETUP_CODE: "c589", AUTO_FUNDAMENTALS: "0", KITE_MCP_ENABLED: "0", EOD: "0", BACKUP: "0", ANGEL_PRICES: "0", NSE_BASE: dead, NSE_ARCHIVE_BASE: dead, YAHOO_BASE: dead, YAHOO_CHART_BASE: dead, SCREENER_BASE: `http://127.0.0.1:${scr.address().port}`, STOOQ_BASE: dead, GOOGLE_FINANCE_BASE: dead, AMFI_NAV_URL: `${dead}/x`, QUALITY_SPACING_MS: "0" }, stdio: ["ignore", "pipe", "pipe"] });
   let log = ""; child.stdout.on("data", d => log += d); child.stderr.on("data", d => log += d);
   const call = async (p, { cookie, body } = {}) => { const r = await fetch(`${base}${p}`, { method: body ? "POST" : "GET", headers: { ...(cookie ? { Cookie: cookie } : {}), ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined }); return { status: r.status, json: await r.json().catch(() => null), cookie: (r.headers.get("set-cookie") || "").split(";")[0] }; };
@@ -127,6 +128,9 @@ test("server: the background check reads Nifty 500 + your stocks from Screener.i
     assert.equal(by.POLYCAB.verdict, "Passes all 5"); assert.equal(by.TCS.verdict, "Misses one: Profit CAGR (5Y)");
     assert.equal(by.ICICIBANK.kind, "bank"); assert.equal(by.ICICIBANK.rules.find(r => r.key === "npa").value, 0.3); assert.equal(by.KEI.mine, true);
     assert.ok(hits.some(u => /PBV/.test(u)), "P/B history fetched for the bank");
+    const order = [...new Set(hits.map(u => u.match(/^\/company\/([A-Z&-]+)\//)?.[1]).filter(Boolean))];
+    assert.deepEqual(order, ["KEI", "ICICIBANK", "TCS", "POLYCAB"], "your stocks first, then the Nifty 500 biggest first");
+    assert.ok(!hits.some(u => u.includes("/peers/")), "no industry-peers request in the background check");
     const pass = (await call("/api/quality?mode=rules", { cookie: ck })).json; assert.ok(pass.rows.every(r => r.passed === r.total));
     assert.deepEqual((await call("/api/quality?mode=rules&size=mine&show=all", { cookie: ck })).json.rows.map(r => r.symbol), ["KEI"]);
     const g = (await call("/api/quality?mode=garp&show=all", { cookie: ck })).json; assert.ok(g.rows.every(r => "peg" in r));
@@ -138,5 +142,9 @@ test("server: the background check reads Nifty 500 + your stocks from Screener.i
     // your own rules
     const s = (await call("/api/quality/settings", { cookie: ck, body: { general: { profit5: 8 } } })).json.settings; assert.equal(s.general.profit5, 8);
     assert.equal((await call("/api/quality?mode=rules&show=all", { cookie: ck })).json.rows.find(r => r.symbol === "TCS").verdict, "Passes all 5");
+    // Screener.in says slow down: Check a stock queues it first instead of failing
+    const blocked = await call("/api/quality/stock?symbol=BLOCKED", { cookie: ck }); assert.equal(blocked.status, 202); assert.equal(blocked.json.queued, true); assert.ok(blocked.json.until > Date.now());
+    const later = await call("/api/quality/stock?symbol=ITC", { cookie: ck }); assert.equal(later.status, 202, "still paused: queued too");
+    const st = JSON.parse(await fs.readFile(path.join(dataDir, "quality-cache.json"), "utf8")); assert.deepEqual(st.first, ["ITC", "BLOCKED"]);
   } finally { child.kill(); scr.close(); await fs.rm(dataDir, { recursive: true, force: true }); }
 });

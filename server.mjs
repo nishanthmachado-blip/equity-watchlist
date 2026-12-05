@@ -2432,35 +2432,46 @@ async function trackedStocks() {
 // seconds, resumable; a stock is re-read after 7 days.
 const qualityFile = path.join(DATA_DIR, "quality-cache.json");
 const QUALITY_FIELDS = ["companyName", "price", "pe", "pb", "roe", "roce", "debtToEquity", "profitCagr5", "profitCagr3", "salesCagr3", "salesCagr5", "epsCagr3", "epsCagr5", "roe5", "roa", "netNpa", "grossNpa", "sectorPe", "cfoToProfit3", "marketCap", "niLatest", "profile", "sector", "industry", "asOf"];
-const QUALITY_TTL = 7 * 864e5, QUALITY_SPACING = () => Number(process.env.QUALITY_SPACING_MS ?? 3000);
+const QUALITY_TTL = 7 * 864e5, QUALITY_SPACING = () => Number(process.env.QUALITY_SPACING_MS ?? 8000); // gentle: Screener.in rate-limits bursts
 let qualityMem = null, qualityJob = null;
-const qualityStore = async () => (qualityMem ||= await readJson(qualityFile, { stocks: {}, run: null, wanted: [] }));
+const qualityStore = async () => (qualityMem ||= await readJson(qualityFile, { stocks: {}, run: null, wanted: [], first: [] }));
 const qualityFacts = entry => Object.fromEntries(QUALITY_FIELDS.filter(k => entry?.[k] !== undefined && entry?.[k] !== null).map(k => [k, entry[k]]));
 // the Nifty 500 list: a page reads what is saved (and asks NSE in the background); the background check waits for it
 async function nifty500({ wait = false } = {}) {
   let c = (await idxStore()).lists[normIndex("NIFTY 500")] || null;
   if (wait) c = (await indexData("NIFTY 500").catch(() => ({ cached: c }))).cached || c;
   else if (!c || Date.now() - (c.at || 0) > idxTtl()) indexData("NIFTY 500").catch(() => {});
-  return (c?.rows || []).map(r => String(r.symbol || "").toUpperCase()).filter(Boolean);
+  // biggest first (free-float market cap from NSE when the list has it)
+  return [...(c?.rows || [])].sort((a, b) => (b.ffmc || 0) - (a.ffmc || 0)).map(r => String(r.symbol || "").toUpperCase()).filter(Boolean);
 }
 // read one stock's figures (+ its 5-year median P/E, and P/B for lenders) into the shared cache
 async function qualityFetchOne(sym) {
-  const st = await qualityStore(), { entry, extra } = await fetchScreener({ marketSymbol: sym });
+  const st = await qualityStore(), prev = st.stocks[sym];
+  // the app's own fundamentals (your watchlist) when they are fresh and read with the new fields: no page request then
+  const own = (await readFundamentals())[sym], fresh = own && own.profitCagr5 !== undefined && own.source === "Screener.in" && Date.now() - Date.parse(own.asOf || 0) < QUALITY_TTL;
+  let entry = own, ids = prev?.ids || null;
+  const multDue = !(prev?.facts?.pe5y && Date.now() - (prev.multAt || 0) < 30 * 864e5);
+  if (!fresh || (!ids && multDue)) { const r = await fetchScreener({ marketSymbol: sym }, fetch, { peers: false }); entry = fresh ? own : r.entry; ids = { companyId: r.extra?.companyId || null, warehouseId: r.extra?.warehouseId || null }; }
   const facts = qualityFacts(entry); let mult = {};
-  try { mult = await fetchMedianMultiples(extra || {}, { pb: qualityKind(facts) !== "general" }); } catch (e) { if (e instanceof ScreenerBlocked) throw e; }
+  if (own?.sectorPe && !facts.sectorPe) facts.sectorPe = own.sectorPe;
+  const multFresh = prev?.facts?.pe5y && Date.now() - (prev.multAt || 0) < 30 * 864e5; // 5-yr medians move slowly: monthly
+  if (multFresh) mult = { pe5y: prev.facts.pe5y, pb5y: prev.facts.pb5y ?? null };
+  else try { mult = await fetchMedianMultiples(ids || {}, { pb: qualityKind(facts) !== "general" }); } catch (e) { if (e instanceof ScreenerBlocked) throw e; }
   if (mult.pe5y !== null && mult.pe5y !== undefined) facts.pe5y = mult.pe5y;
   if (mult.pb5y !== null && mult.pb5y !== undefined) facts.pb5y = mult.pb5y;
-  st.stocks[sym] = { at: Date.now(), name: entry.companyName || sym, facts };
+  st.stocks[sym] = { at: Date.now(), name: entry.companyName || sym, facts, ids, multAt: multFresh ? prev.multAt : Date.now() };
+  st.first = (st.first || []).filter(x => x !== sym);
   return st.stocks[sym];
 }
 function runQualityBuild({ force = false } = {}) {
   if (qualityJob) return qualityJob;
   qualityJob = (async () => {
-    const st = await qualityStore(), syms = [...new Set([...(await nifty500({ wait: true })), ...(st.wanted || [])])];
+    const st = await qualityStore(), syms = [...new Set([...(st.first || []), ...(st.wanted || []), ...(await nifty500({ wait: true }))])]; // asked-for, yours, then the Nifty 500 biggest first
     const due = syms.filter(s => { const e = st.stocks[s]; if (!e) return true; if (e.error && !e.facts && Date.now() - (e.errAt || 0) < 864e5) return false; return force || Date.now() - (e.at || 0) > QUALITY_TTL; });
     st.run = { startedAt: Date.now(), total: due.length, done: 0, running: true, paused: null, universe: syms.length };
     for (const sym of due) {
       if (screenerCooldown()) { st.run.paused = screenerCooldown(); break; }
+      if (st.first?.length && st.first[0] !== sym && !st.stocks[st.first[0]]?.facts) { try { await qualityFetchOne(st.first[0]); } catch (e) { if (e instanceof ScreenerBlocked) { st.run.paused = screenerCooldown() || Date.now() + 10 * 60e3; break; } } } // "Check a stock" asked while running
       try { await qualityFetchOne(sym); }
       catch (e) { if (e instanceof ScreenerBlocked) { st.run.paused = screenerCooldown() || Date.now() + 10 * 60e3; break; } st.stocks[sym] = { ...(st.stocks[sym] || {}), error: String(e.message).slice(0, 160), errAt: Date.now() }; }
       st.run.done++;
@@ -2472,6 +2483,10 @@ function runQualityBuild({ force = false } = {}) {
   return qualityJob;
 }
 const qualitySettingsFile = () => userFile("quality-settings.json");
+// carry on by itself after Screener.in's pause (or when stocks fall due), whether or not anyone has the page open
+if (process.env.AUTO_FUNDAMENTALS !== "0") setInterval(async () => {
+  try { const st = await qualityStore(); if (!qualityJob && !screenerCooldown() && st.run && (st.run.paused || st.first?.length || Date.now() - (st.run.finishedAt || 0) > 864e5)) { st.run.paused = null; runQualityBuild(); } } catch { /* next time */ }
+}, 10 * 60e3).unref();
 async function qualityPage(q) {
   const [st, mine, nl, settings] = await Promise.all([qualityStore(), trackedStocks(), nifty500(), readJson(qualitySettingsFile(), null)]);
   const s = qualitySettingsClean(settings || {}), own = new Set([...mine.where.keys()]);
@@ -2486,7 +2501,7 @@ async function qualityPage(q) {
   const rows = qualityView(stocks, { mode: q.mode, size: q.size, show: q.show, kind: q.kind, settings: s });
   const checked = stocks.filter(x => x.facts).length;
   return { mode: q.mode, size: q.size, show: q.show, kind: q.kind, rows: rows.slice(0, 400), count: rows.length, settings: s, defaults: QUALITY_DEFAULTS,
-    progress: { checked, universe: universe.length, nifty500: nl.length, mine: own.size, running: !!qualityJob, done: st.run?.done ?? 0, total: st.run?.total ?? 0, paused: st.run?.paused > Date.now() ? st.run.paused : null, finishedAt: st.run?.finishedAt || null, spacingMs: QUALITY_SPACING() } };
+    progress: { checked, universe: universe.length, nifty500: nl.length, mine: [...own].filter(x => !nl.includes(x)).length, running: !!qualityJob, done: st.run?.done ?? 0, total: st.run?.total ?? 0, paused: st.run?.paused > Date.now() ? st.run.paused : null, finishedAt: st.run?.finishedAt || null, spacingMs: QUALITY_SPACING() } };
 }
 async function upcomingEvents({ pastDays = 3, aheadDays = 30 } = {}) {
   const [ce, { where, qty, names }] = await Promise.all([corpEvents(), trackedStocks()]);
@@ -4579,8 +4594,11 @@ async function appHandler(req, res, url) {
       const st = await qualityStore(), s = qualitySettingsClean((await readJson(qualitySettingsFile(), null)) || {});
       let e = st.stocks[sym];
       if (!e?.facts || url.searchParams.get("fresh") === "1") {
-        try { e = await Promise.race([qualityFetchOne(sym), new Promise((_, no) => setTimeout(() => no(new Error("Screener.in is slow right now: try again in a minute.")), 25000).unref())]); await writeJson(qualityFile, st); }
-        catch (err) { return reply(res, err instanceof ScreenerBlocked ? 429 : 502, { message: err.message }); }
+        const queue = async why => { st.first = [sym, ...(st.first || []).filter(x => x !== sym)].slice(0, 50); await writeJson(qualityFile, st); const known = qualityFacts((await readFundamentals())[sym] || {}); const k = e?.facts || (Object.keys(known).length ? known : null);
+          return reply(res, 202, { symbol: sym, queued: true, until: screenerCooldown() || null, why, name: e?.name || k?.companyName || sym, facts: k, rules: k ? fiveRules(k, s) : null, garp: k ? garpCheck(k, s) : null, partial: !e?.facts }); };
+        if (screenerCooldown()) return queue("paused");
+        try { e = await Promise.race([qualityFetchOne(sym), new Promise((_, no) => setTimeout(() => no(Object.assign(new Error("slow"), { slow: true })), 25000).unref())]); await writeJson(qualityFile, st); }
+        catch (err) { if (err instanceof ScreenerBlocked || err.slow) return queue(err.slow ? "slow" : "paused"); return reply(res, 502, { message: err.message }); }
       }
       return reply(res, 200, { symbol: sym, name: e.name, at: e.at, facts: e.facts, rules: fiveRules(e.facts, s), garp: garpCheck(e.facts, s) });
     }

@@ -13,8 +13,9 @@ import { isReadTool, pickTool, argsFor, findId, KINDS } from "../stockscans.mjs"
 const b64url = b => Buffer.from(b).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 // What a research MCP server like StockScans might offer (its real tool names are not published)
 const TOOLS = [
-  { name: "search_companies", description: "Find a listed Indian company by name or NSE symbol; returns company_id.", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
-  { name: "get_concall_summary", description: "Summary of the latest earnings concall for a company.", inputSchema: { type: "object", properties: { company_id: { type: "string" } }, required: ["company_id"] } },
+  { name: "search_companies", description: "Find a listed Indian company by name or NSE symbol; returns companyKey.", inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } },
+  { name: "getConcallSummary", description: "Summary of the latest earnings concall for companies.", inputSchema: { type: "object", properties: { companyKeys: { type: "array", items: { type: "string" } } }, required: ["companyKeys"] } },
+  { name: "getResultsCalendar", description: "Latest results calendar: companies that declared results, with revenue and profit.", inputSchema: { type: "object", properties: { fromDate: { type: "string" }, limit: { type: "integer" } } } },
   { name: "get_shareholding_pattern", description: "Promoter, FII, DII and public shareholding by quarter.", inputSchema: { type: "object", properties: { symbol: { type: "string" }, quarters: { type: "integer", default: 8 } }, required: ["symbol"] } },
   { name: "get_insider_trades", description: "Insider trades, bulk and block deals.", inputSchema: { type: "object", properties: { symbol: { type: "string" } } } },
   { name: "save_note", description: "Save a note to the user's StockScans notes.", inputSchema: { type: "object", properties: { text: { type: "string" } } } },
@@ -23,16 +24,19 @@ const TOOLS = [
 ];
 
 test("StockScans tools: read-only filter, picking a tool per panel button, arguments from the schema", () => {
-  assert.deepEqual(TOOLS.filter(isReadTool).map(t => t.name), ["search_companies", "get_concall_summary", "get_shareholding_pattern", "get_insider_trades"]);
+  assert.deepEqual(TOOLS.filter(isReadTool).map(t => t.name), ["search_companies", "getConcallSummary", "getResultsCalendar", "get_shareholding_pattern", "get_insider_trades"]);
   assert.equal(isReadTool({ name: "createScan" }), false); assert.equal(isReadTool({ name: "get_ratios", annotations: { destructiveHint: true } }), false);
-  assert.equal(pickTool(TOOLS, "concall").name, "get_concall_summary");
+  assert.equal(pickTool(TOOLS, "concall").name, "getConcallSummary");
+  assert.equal(pickTool(TOOLS, "events"), null, "a market-wide results calendar is not about this stock");
   assert.equal(pickTool(TOOLS, "shareholding").name, "get_shareholding_pattern");
   assert.equal(pickTool(TOOLS, "deals").name, "get_insider_trades");
   assert.equal(pickTool(TOOLS, "peers"), null, "a peers tool marked as writing is never picked");
-  assert.deepEqual(argsFor(TOOLS[2].inputSchema, { symbol: "ITC", company: "ITC Ltd" }), { symbol: "ITC" }, "optional fields left to the server");
+  assert.deepEqual(argsFor(TOOLS[3].inputSchema, { symbol: "ITC", company: "ITC Ltd" }), { symbol: "ITC" }, "optional fields left to the server");
   assert.deepEqual(argsFor(TOOLS[0].inputSchema, { symbol: "ITC", company: "ITC Ltd" }), { query: "ITC Ltd" });
-  assert.deepEqual(argsFor(TOOLS[1].inputSchema, { symbol: "ITC", id: "c-77" }), { company_id: "c-77" });
+  assert.deepEqual(argsFor(TOOLS[1].inputSchema, { symbol: "ITC", key: "c-77" }), { companyKeys: ["c-77"] }, "a list field gets a one-item list");
+  assert.deepEqual(argsFor({ properties: { company_id: { type: "integer" } } }, { symbol: "ITC", key: "77" }), { company_id: 77 });
   assert.equal(findId({ results: [{ company_id: "c-1", symbol: "ITCHOTELS" }, { company_id: "c-77", symbol: "ITC" }] }, "ITC"), "c-77");
+  assert.equal(findId({ data: { matches: [{ companyKey: "itc-hotels", nse: "ITCHOTELS" }, { companyKey: "itc", nse: "NSE:ITC" }] } }, "ITC"), "itc", "nested replies too");
   assert.ok(Object.keys(KINDS).length >= 6);
 });
 
@@ -62,8 +66,8 @@ async function fakeStockScans() {
     if (msg.method === "tools/list") return json(200, { jsonrpc: "2.0", id: msg.id, result: { tools: TOOLS } });
     const { name, arguments: a = {} } = msg.params; st.calls.push([name, a]);
     const text = t => json(200, { jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: typeof t === "string" ? t : JSON.stringify(t) }] } });
-    if (name === "search_companies") return text({ results: [{ company_id: "c-1", symbol: "ITCHOTELS" }, { company_id: "c-77", symbol: "ITC" }] });
-    if (name === "get_concall_summary") return text(a.company_id === "c-77" ? "**Q2 FY27 concall**\nCigarette volumes up 6%; FMCG margins improving." : "unknown company");
+    if (name === "search_companies") return text({ results: [{ companyKey: "c-1", symbol: "ITCHOTELS" }, { companyKey: "c-77", symbol: "ITC" }] });
+    if (name === "getConcallSummary") return a.companyKeys?.[0] === "c-77" ? text("**Q2 FY27 concall**\nCigarette volumes up 6%; FMCG margins improving.") : json(200, { jsonrpc: "2.0", id: msg.id, result: { isError: true, content: [{ type: "text", text: "Error executing tool getConcallSummary: 1 validation error for getConcallSummaryArguments companyKeys Field required" }] } });
     if (name === "get_shareholding_pattern") return text({ symbol: a.symbol, promoter: 0, fii: 40.1, dii: 45.2 });
     return text({});
   });
@@ -100,7 +104,7 @@ test("server: connect StockScans (OAuth), test, stock panel lookups (kept a day)
     const back = (await fetch(c.authUrl, { redirect: "manual" })).headers.get("location");
     const cb = await call(back.replace(base, ""), { cookie: ck }); assert.equal(cb.status, 200, cb.text); assert.match(cb.text, /StockScans connected/);
     assert.equal((await call(`/api/stockscans/callback?code=x&state=nope`, { cookie: ck })).status, 400, "a stale link");
-    const st = (await call("/api/stockscans/status", { cookie: ck })).json; assert.equal(st.connected, true); assert.equal(st.tools.length, 7);
+    const st = (await call("/api/stockscans/status", { cookie: ck })).json; assert.equal(st.connected, true); assert.equal(st.tools.length, 8);
     const saved = await fs.readFile(path.join(dataDir, "users", (await call("/api/auth/me", { cookie: ck })).json.user.id, "stockscans.json"), "utf8");
     assert.ok(!/tok-/.test(saved), "tokens are sealed at rest");
     // Test connection: every tool, with the write ones marked blocked
@@ -108,10 +112,10 @@ test("server: connect StockScans (OAuth), test, stock panel lookups (kept a day)
     assert.deepEqual(t.filter(x => !x.readOnly).map(x => x.name), ["save_note", "delete-watchlist", "get_peers"]);
     // the stock card's panel
     const kinds = (await call("/api/stockscans/kinds", { cookie: ck })).json.kinds;
-    assert.deepEqual(kinds.map(k => [k.kind, k.tool]), [["concall", "get_concall_summary"], ["shareholding", "get_shareholding_pattern"], ["deals", "get_insider_trades"]]);
+    assert.deepEqual(kinds.map(k => [k.kind, k.tool]), [["concall", "getConcallSummary"], ["shareholding", "get_shareholding_pattern"], ["deals", "get_insider_trades"]]);
     const cc = (await call("/api/stockscans/lookup", { cookie: ck, body: { kind: "concall", symbol: "ITC", company: "ITC Ltd" } })).json;
     assert.match(cc.text, /Cigarette volumes up 6%/); assert.equal(cc.cached, false);
-    assert.deepEqual(ss.st.calls.slice(0, 2), [["search_companies", { query: "ITC Ltd" }], ["get_concall_summary", { company_id: "c-77" }]], "found the company's id first");
+    assert.deepEqual(ss.st.calls.slice(0, 2), [["search_companies", { query: "ITC" }], ["getConcallSummary", { companyKeys: ["c-77"] }]], "found StockScans' key for the company first");
     const again = (await call("/api/stockscans/lookup", { cookie: ck, body: { kind: "concall", symbol: "ITC", company: "ITC Ltd" } })).json;
     assert.equal(again.cached, true); assert.equal(ss.st.calls.length, 2, "kept for the day: StockScans not asked again");
     assert.equal((await call("/api/stockscans/lookup", { cookie: ck, body: { kind: "peers", symbol: "ITC" } })).status, 502);

@@ -1,5 +1,12 @@
 # Equity Watchlist MVP
 
+## v5.87.1: StockScans panel and Quality screens fixes
+
+- **StockScans panel:** answers are shown as proper tables, lists and headings (StockScans replies in Markdown or JSON), with numbers right-aligned and written the Indian way and readable dates. Tools that take StockScans' own company keys (`companyKeys`, e.g. Concall summary) now get them: the app looks the company up with StockScans' search tool once and remembers the key; a field StockScans says is missing is filled and the call tried once more. Market-wide lists (the results calendar of every company) are no longer used for a single stock's button. Errors read as a sentence, with the detail in small print.
+- **Quality screens → Change the rules:** rebuilt as simple rows (label, box) that line up in every browser.
+- **Quality screens, filling the list faster and without being blocked:** your own stocks are checked first, then the Nifty 500 from the largest company down (Polycab, TCS, ICICI Bank and the like come early). About two Screener.in requests a stock instead of four or five (no industry-peers request; the app's own fresh figures for your watchlist are reused; 5-year P/E medians re-read monthly), one stock every 8 seconds, and it carries on by itself after Screener.in asks for a pause, even with the page closed. The page says how far it has got and roughly how long the rest takes.
+- **Check a stock during a pause:** the stock goes to the front of the queue and the page shows what the app already knows, then fills in when it is read.
+
 ## v5.87.0: Quality screens (5-rule check and GARP)
 
 New **🏅 Quality screens** tab (Find stocks group), over the Nifty 500 plus your own watchlist and holdings:

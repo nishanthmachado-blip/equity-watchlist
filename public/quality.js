@@ -24,7 +24,8 @@
     const left = Math.max(0, p.total - p.done), eta = left * (p.spacingMs + 4000);
     const line = p.running ? `Checking in the background: ${left} left, ${mins(eta)}.` : p.paused ? `Screener.in asked us to slow down: carries on at ${new Date(p.paused).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}.` : p.checked < p.universe ? "Some stocks are not checked yet." : p.finishedAt ? `Up to date (last pass ${new Date(p.finishedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}). Figures are re-read weekly.` : "";
     return `<div class="ql-prog"><div class="ql-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${p.universe}" aria-valuenow="${p.checked}"><i style="width:${p.universe ? Math.round(p.checked / p.universe * 100) : 0}%"></i></div>
-      <span class="hint">Checked <b>${p.checked}</b> of ${p.universe} stocks (Nifty 500${p.mine ? ` + ${p.mine} of yours` : ""}). ${esc(line)}</span>
+      <span class="hint">Checked <b>${p.checked}</b> of ${p.universe} stocks (Nifty 500${p.mine ? ` + ${p.mine} more of yours` : ""}). ${esc(line)}</span>
+      ${p.checked < p.universe ? `<p class="ql-note">The list fills in as the check goes on: your own stocks first, then the Nifty 500 from the largest company down, about ${Math.round(p.spacingMs / 1000) + 3} seconds a stock so Screener.in doesn't block it (${mins((p.universe - p.checked) * (p.spacingMs + 3000))} for the rest). It carries on by itself, even with this page closed. To see one stock now, use Check a stock.</p>` : ""}
       ${!p.running ? `<button type="button" class="ghost" data-ql-run>${p.checked < p.universe ? "⟳ Check the rest" : "⟳ Check all again"}</button>` : ""}</div>`;
   }
   function rows() {
@@ -39,13 +40,16 @@
       <p><b>GARP</b> (growth at a reasonable price): PEG (P/E ÷ earnings growth) at or under 1; earnings growth 12–40% a year (the lower of the 3- and 5-year figures, so one good year can't flatter it); sales growing 10%+; ROE 15%+; debt / equity 0.5 or less; P/E not above its own 5-year median (else its industry's); operating cash at least 0.7× profit. Lenders skip the debt and cash tests. "Best matches" pass PEG, growth and ROE and miss at most one other.</p>
       <p>Figures come from Screener.in company pages (consolidated where there are subsidiaries) and its 5-year P/E and P/B history. "?" means a figure isn't available yet. A screen narrows the list; it isn't a recommendation.</p></details>`;
   function settingsBox() {
-    const s = d.settings, num = (g, k, label, step = 1) => `<label>${esc(label)} <input class="ui-input" type="number" inputmode="decimal" step="${step}" min="0" data-ql-set="${g}.${k}" value="${esc(s[g][k])}"></label>`;
+    const s = d.settings, box = (g, k, step = 1) => `<input class="ui-input" type="number" inputmode="decimal" step="${step}" min="0" data-ql-set="${g}.${k}" value="${esc(s[g][k])}" aria-label="${esc(`${g} ${k}`)}">`;
+    const row = (label, ...inputs) => `<label class="ql-num"><span>${label}</span><span class="ql-ins">${inputs.join('<span class="hint">to</span>')}</span></label>`;
+    const grp = (title, rows) => `<div class="ql-grp" role="group" aria-label="${esc(title)}"><h5>${esc(title)}</h5>${rows.join("")}</div>`;
     return `<details class="ql-set"><summary>Change the rules</summary><div class="ql-setgrid">
-      <fieldset><legend>Companies</legend>${num("general", "roe", "ROE above %")}${num("general", "roce", "ROCE above %")}${num("general", "de", "Debt / equity below", 0.1)}${num("general", "profit5", "Profit growth (5Y) above %")}</fieldset>
-      <fieldset><legend>Banks</legend>${num("bank", "roe", "ROE at least %")}${num("bank", "roa", "ROA above %", 0.1)}${num("bank", "npa", "Net NPA below %", 0.1)}${num("bank", "profit5", "Profit growth (5Y) above %")}</fieldset>
-      <fieldset><legend>NBFCs</legend>${num("nbfc", "roe", "ROE above %")}${num("nbfc", "profit5", "Profit growth (5Y) above %")}${num("nbfc", "de", "Debt / equity below", 0.5)}${num("nbfc", "roce", "ROCE above %")}</fieldset>
-      <fieldset><legend>GARP</legend>${num("garp", "pegMax", "PEG at most", 0.1)}${num("garp", "growthMin", "Earnings growth from %")}${num("garp", "growthMax", "to %")}${num("garp", "salesMin", "Sales growth at least %")}${num("garp", "roe", "ROE at least %")}${num("garp", "de", "Debt / equity at most", 0.1)}${num("garp", "cash", "Cash ÷ profit at least", 0.1)}</fieldset>
-      </div><div class="toolbar"><button type="button" class="primary" data-ql-save>Save</button><button type="button" class="ghost" data-ql-reset>Back to the defaults</button></div></details>`;
+      ${grp("Companies", [row("ROE above (%)", box("general", "roe")), row("ROCE above (%)", box("general", "roce")), row("Debt / equity below", box("general", "de", 0.1)), row("Profit growth, 5 yrs, above (%)", box("general", "profit5"))])}
+      ${grp("Banks", [row("ROE at least (%)", box("bank", "roe")), row("ROA above (%)", box("bank", "roa", 0.1)), row("Net NPA below (%)", box("bank", "npa", 0.1)), row("Profit growth, 5 yrs, above (%)", box("bank", "profit5"))])}
+      ${grp("NBFCs", [row("ROE above (%)", box("nbfc", "roe")), row("Profit growth, 5 yrs, above (%)", box("nbfc", "profit5")), row("Debt / equity below", box("nbfc", "de", 0.5)), row("ROCE above (%)", box("nbfc", "roce"))])}
+      ${grp("GARP", [row("PEG at most", box("garp", "pegMax", 0.1)), row("Earnings growth (%)", box("garp", "growthMin"), box("garp", "growthMax")), row("Sales growth at least (%)", box("garp", "salesMin")), row("ROE at least (%)", box("garp", "roe")), row("Debt / equity at most", box("garp", "de", 0.1)), row("Operating cash ÷ profit at least", box("garp", "cash", 0.1))])}
+      </div><p class="hint">P/E (and P/B for banks) is always compared with the stock's own 5-year median.</p>
+      <div class="toolbar"><button type="button" class="primary" data-ql-save>Save</button><button type="button" class="ghost" data-ql-reset>Back to the defaults</button></div></details>`;
   }
   const checkBox = () => `<form class="ql-check" data-ql-check><label class="hint" for="qlSym">Check a stock</label><input id="qlSym" class="ui-input" placeholder="NSE symbol, e.g. POLYCAB" value="${esc(checkSym)}" autocapitalize="characters" autocomplete="off"><button type="submit" class="primary">Check</button></form><div id="qlCard"></div>`;
   function card(c) {
@@ -65,7 +69,13 @@
   async function check(sym, fresh = false) {
     checkSym = sym; const out = $("#qlCard"); if (!sym) return;
     out.innerHTML = `<p class="hint">Reading ${esc(sym)}'s figures (a few seconds the first time)…</p>`;
-    try { out.innerHTML = card(await api(`/api/quality/stock?symbol=${encodeURIComponent(sym)}${fresh ? "&fresh=1" : ""}`)); }
+    try {
+      const c = await api(`/api/quality/stock?symbol=${encodeURIComponent(sym)}${fresh ? "&fresh=1" : ""}`);
+      if (!c.queued) { out.innerHTML = card(c); return; }
+      const when = c.until ? `Screener.in has asked us to pause until ${new Date(c.until).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}` : "Screener.in is slow right now";
+      out.innerHTML = `<p class="ql-note">${esc(when)}. ${esc(sym)} is first in line and appears here and in the list as soon as it is read.${c.rules ? " Meanwhile, from the figures the app already has (some rules may show ?):" : ""}</p>${c.rules ? card(c) : ""}`;
+      clearTimeout(check.t); check.t = setTimeout(() => { if (checkSym === sym && $("#qlCard")?.isConnected) check(sym); }, Math.max(60e3, (c.until || 0) - Date.now() + 20e3));
+    }
     catch (e) { out.innerHTML = `<p class="avoid">${esc(e.message)}</p>`; }
   }
   function bind() {
