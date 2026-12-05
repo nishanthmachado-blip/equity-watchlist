@@ -88,6 +88,8 @@ import { firePlan, sanitizeFirePlan } from "./fire.mjs";
 import { swingIncome, INCOME_DEFAULTS } from "./swingincome.mjs";
 import { buildSplit, sanitizeInvestPlan, DEFAULT_INVEST_PLAN, investKey } from "./investplan.mjs";
 import { exportRows, toCsvAll, toSheets, parseImport, spendKey } from "./expensesio.mjs";
+import { expenseInsights } from "./expinsights.mjs";
+import { dividendMonths } from "./divmonths.mjs";
 import { defaultRate as growthRate, matchContributions, projectLines } from "./bucketgrowth.mjs";
 import { wealthPath, sanitizePath } from "./wealthpath.mjs";
 import { pickBreakouts, setupEvents, marketSection, harvestReminder, harvestEvent, harvestSection, sanitizeSetups } from "./setups.mjs";
@@ -2406,16 +2408,23 @@ async function holdAlertsView() {
 }
 
 // Everything you track with its upcoming events (shared by the Home panel, heads-up alerts and the digests)
-async function upcomingEvents({ pastDays = 3, aheadDays = 30 } = {}) {
-  const [ce, stocks, sw, hold] = await Promise.all([corpEvents(), readWatchlist(), readJson(swingFile(), {}), readHoldStore()]);
-  const today = istDay(), where = new Map(), qty = new Map();
+// What this login holds, swing-trades and watches: { where: Map sym → Set(tags), qty: Map sym → shares, names, prices }
+async function trackedStocks() {
+  const [stocks, sw, hold] = await Promise.all([readWatchlist(), readJson(swingFile(), {}), readHoldStore()]);
+  const where = new Map(), qty = new Map(), prices = new Map();
   const tag = (sym, t) => { if (!sym) return; sym = String(sym).toUpperCase(); (where.get(sym) || where.set(sym, new Set()).get(sym)).add(t); };
   for (const a of Object.values(hold.accounts || {})) for (const h of a.holdings || []) { tag(h.symbol, "holding"); const k = String(h.symbol).toUpperCase(); qty.set(k, (qty.get(k) || 0) + (Number(h.qty) || 0)); }
   for (const p of sw.positions || []) { tag(p.symbol, "swing"); qty.set(p.symbol, (qty.get(p.symbol) || 0) + p.qty); }
   for (const w of sw.watch || []) tag(w.symbol, "swing watchlist");
   for (const x of stocks) tag(symOf(x), "watchlist");
   const names = new Map([...stocks.map(x => [symOf(x), x.company]), ...(sw.positions || []).map(p => [p.symbol, p.name])]);
-  const out = [];
+  for (const x of stocks) if (x.price > 0) prices.set(symOf(x), x.price);
+  for (const a of Object.values(hold.accounts || {})) for (const h of a.holdings || []) if (h.lastPrice > 0 && !prices.has(String(h.symbol).toUpperCase())) prices.set(String(h.symbol).toUpperCase(), h.lastPrice);
+  return { where, qty, names, prices };
+}
+async function upcomingEvents({ pastDays = 3, aheadDays = 30 } = {}) {
+  const [ce, { where, qty, names }] = await Promise.all([corpEvents(), trackedStocks()]);
+  const today = istDay(), out = [];
   for (const [sym, tags] of where) for (const e of eventsFor(sym, { events: ce.events || [], actions: ce.actions || [], today, pastDays, aheadDays })) {
     const q = qty.get(sym) || 0;
     out.push({ symbol: sym, name: names.get(sym) || sym, kind: e.kind, label: e.label, date: e.date, days: e.days, amount: e.amount ?? null, factor: e.factor ?? null, estimate: !!e.estimate, detail: e.detail || null, where: [...tags], qty: q || null, income: e.kind === "dividend" && e.amount && q ? Math.round(e.amount * q) : null });
@@ -2561,11 +2570,11 @@ async function refreshCorpEvents({ force = false } = {}) {
   if (ceState.running) return; ceState.running = true; ceState.lastError = null;
   try {
     const cur = await readJson(corpEventsFile, { actions: [], events: [] });
-    if (!force && cur.at && Date.now() - cur.at < 12 * 3600e3) return;
+    if (!force && cur.at && Date.now() - cur.at < 12 * 3600e3 && !(cur.retryAt && Date.now() >= cur.retryAt)) return;
     const today = istDay(), errs = [];
     let nseActions = null, nseEvents = null;
-    try { nseActions = parseNseActions(await fetchNseJson(`/api/corporates-corporateActions?index=equities&from_date=${ddmmyyyy(shiftDay(today, -30))}&to_date=${ddmmyyyy(shiftDay(today, 90))}`, { referer: "https://www.nseindia.com/companies-listing/corporate-filings-actions" })); } catch (e) { errs.push(`NSE actions: ${errText(e).slice(0, 80)}`); }
-    try { nseEvents = parseNseEvents(await fetchNseJson(`/api/event-calendar?index=equities&from_date=${ddmmyyyy(shiftDay(today, -14))}&to_date=${ddmmyyyy(shiftDay(today, 60))}`, { referer: "https://www.nseindia.com/companies-listing/corporate-filings-event-calendar" })); } catch (e) { errs.push(`NSE events: ${errText(e).slice(0, 80)}`); }
+    try { nseActions = parseNseActions(await fetchNseJson(`/api/corporates-corporateActions?index=equities&from_date=${ddmmyyyy(shiftDay(today, -30))}&to_date=${ddmmyyyy(shiftDay(today, 90))}`, { referer: "https://www.nseindia.com/companies-listing/corporate-filings-actions", timeoutMs: 30000 })); } catch (e) { errs.push(`NSE actions: ${errText(e).slice(0, 80)}`); }
+    try { nseEvents = parseNseEvents(await fetchNseJson(`/api/event-calendar?index=equities&from_date=${ddmmyyyy(shiftDay(today, -14))}&to_date=${ddmmyyyy(shiftDay(today, 60))}`, { referer: "https://www.nseindia.com/companies-listing/corporate-filings-event-calendar", timeoutMs: 30000 })); } catch (e) { errs.push(`NSE events: ${errText(e).slice(0, 80)}`); }
     let yActions = [], yEvents = [];
     if (!nseActions || !nseEvents) { // Yahoo for the stocks that matter to you
       const syms = [...await corpUniverse()].slice(0, 80);
@@ -2578,7 +2587,9 @@ async function refreshCorpEvents({ force = false } = {}) {
     // keep older actions (dividends received use a year of history); drop events older than 30 days
     const actions = mergeActions(cur.actions || [], nseActions || [], yActions).filter(a => a.exDate >= shiftDay(today, -400));
     const events = [...(nseEvents || (cur.events || []).filter(e => e.source === "NSE")), ...yEvents, ...(nseEvents ? [] : (cur.events || []).filter(e => e.source === "Yahoo" && !yEvents.some(y => y.symbol === e.symbol)))].filter(e => e.date >= shiftDay(today, -30));
-    await writeJson(corpEventsFile, { at: Date.now(), actions, events, sources: { actions: nseActions ? "NSE" : yActions.length ? "Yahoo" : "none", events: nseEvents ? "NSE" : yEvents.length ? "Yahoo" : "none" }, errors: errs });
+    // nothing came back from anywhere: keep what we had and try again in 30 minutes, not 12 hours
+    const gotNothing = !nseActions && !nseEvents && !yActions.length && !yEvents.length;
+    await writeJson(corpEventsFile, { at: Date.now(), ...(gotNothing ? { retryAt: Date.now() + 30 * 60e3 } : {}), actions, events, sources: { actions: nseActions ? "NSE" : yActions.length ? "Yahoo" : "none", events: nseEvents ? "NSE" : yEvents.length ? "Yahoo" : "none" }, errors: errs });
     console.log(`[events] ${actions.length} corporate actions (${nseActions ? "NSE" : "Yahoo"}), ${events.length} events${errs.length ? ` (${errs.join("; ")})` : ""}`);
   } catch (e) { ceState.lastError = e.message; console.error(`[events] ${e.message}`); }
   finally { ceState.running = false; }
@@ -2662,7 +2673,7 @@ async function ordersView({ days = 90 } = {}) {
   const today = istDay(), list = rankOrderWinners(cur.orders, { today, days, facts });
   return { at: cur.at || null, days, companies: list.slice(0, 150), recent: cur.orders.filter(o => o.day >= shiftDay(today, -14)).slice(0, 60), total: cur.orders.length, refreshing: ordState.running, error: cur.at ? null : ordState.lastError, untracked: list.filter(c => !c.tracked).length };
 }
-setInterval(() => refreshCorpEvents().catch(() => {}), 3 * 3600e3).unref();
+setInterval(() => refreshCorpEvents().catch(() => {}), 30 * 60e3).unref(); // does nothing until due (12 h, or 30 min after a check that got nothing)
 if (!process.env.NODE_TEST_CONTEXT) setTimeout(() => refreshCorpEvents().catch(() => {}), 12e3).unref();
 let ceMem = { at: 0, data: null };
 async function corpEvents() { if (!ceMem.data || Date.now() - ceMem.at > 60e3) ceMem = { at: Date.now(), data: await readJson(corpEventsFile, { actions: [], events: [] }) }; return ceMem.data; }
@@ -3490,9 +3501,9 @@ async function usdInr() {
 }
 let amfiMem = null, amfiPending = null;
 // AMFI's daily NAV file for every scheme (about 2 MB), shared by all users; refreshed every 6 hours when funds are viewed.
-async function amfiNav({ wait = false } = {}) {
+async function amfiNav({ wait = false, force = false } = {}) {
   amfiMem ||= await readJson(amfiFile, { at: 0, byIsin: {} });
-  const fresh = Date.now() - (amfiMem.at || 0) < 6 * 3600e3;
+  const fresh = !force && Date.now() - (amfiMem.at || 0) < 6 * 3600e3;
   if (!fresh && !amfiPending) amfiPending = (async () => {
     try {
       const r = await fetch(process.env.AMFI_NAV_URL || "https://www.amfiindia.com/spages/NAVAll.txt", { signal: AbortSignal.timeout(25000), headers: { "User-Agent": "Mozilla/5.0" } });
@@ -3503,7 +3514,7 @@ async function amfiNav({ wait = false } = {}) {
   })();
   // pages never wait for AMFI: they use the last NAVs (or the statement / sync NAV) while the file downloads in the background;
   // only a search / import (which needs the list) waits, up to 15 s
-  if (wait && amfiPending) await Promise.race([amfiPending, new Promise(r => setTimeout(r, 15000))]);
+  if (wait && amfiPending) await Promise.race([amfiPending, new Promise(r => setTimeout(r, force ? 25000 : 15000).unref?.())]);
   return amfiMem.byIsin;
 }
 // US holdings: INDmoney (from its sync: its values are in rupees) + statements you imported (Vested, any broker) + by hand
@@ -4175,7 +4186,8 @@ async function syncedMutualFunds() {
     synced.push(f0);
     // a newer official NAV than the sync carried (units × today's AMFI NAV)
     const syncDay = String(acct.mfSyncedAt || acct.syncedAt || "").slice(0, 10), f = f0.units > 0 ? valueFund({ ...f0, navDate: f0.navDate || syncDay || null }, amfi) : f0;
-    if (f.navSource === "AMFI" && Number.isFinite(f.invested)) f.pnl = Math.round((f.value - f.invested) * 100) / 100;
+    // P/L is always value − invested: Kite's mutual fund holdings send pnl 0, and a sync may already carry today's NAV
+    if (Number.isFinite(f.value) && Number.isFinite(f.invested)) f.pnl = Math.round((f.value - f.invested) * 100) / 100;
     if (!Number.isFinite(f.avgNav) && Number.isFinite(f.invested) && f.units > 0) f.avgNav = Math.round(f.invested / f.units * 1e4) / 1e4;
     add(f, `${userId}:${f.isin}:${f.folio || ""}`, userId, acct.label || userId, acct.mfSyncedAt || acct.syncedAt, { source: "sync" });
   }
@@ -4477,6 +4489,15 @@ async function appHandler(req, res, url) {
     const myPending = stocks => stocks.filter(x => livePending.has(`${x.exchange || "NSE"}:${symOf(x)}`)).length;
     // Results, dividends, bonuses for everything you track, next 30 days (and the last few)
     if (url.pathname === "/api/events/upcoming" && req.method === "GET") return reply(res, 200, await upcomingEvents());
+    if (url.pathname === "/api/events/dividend-months" && req.method === "GET") { // dividends by calendar month: who pays in Jan, Feb…
+      const scope = url.searchParams.get("scope") === "all" ? "all" : "held", { where, qty, names, prices } = await trackedStocks();
+      const syms = [...where.keys()].filter(s => scope === "all" || where.get(s).has("holding") || where.get(s).has("swing"));
+      const divCache = await readJson(dividendsFile, {}), missing = syms.filter(s => !divCache[s]);
+      if (missing.length) fetchDividendsFor(missing.slice(0, 60)).catch(() => {}); // history comes in the background, one stock a second
+      const live = s => livePriceCache.get(`NSE:${s}`)?.price || prices.get(s) || null;
+      const view = dividendMonths(syms.map(s => ({ symbol: s, name: names.get(s) || s, qty: qty.get(s) || 0, where: [...where.get(s)], price: live(s) })), await allDividends(new Set(syms)), istDay());
+      return reply(res, 200, { ...view, scope, fetching: Math.min(missing.length, 60), failed: syms.filter(s => divCache[s]?.error).length });
+    }
     if (url.pathname === "/api/events/refresh" && req.method === "POST") { refreshCorpEvents({ force: true }).catch(() => {}); return reply(res, 202, { started: true }); }
     if (url.pathname === "/api/eod/status" && req.method === "GET") { const st = await readJson(eodStateFile, {}); return reply(res, 200, { lastDay: st.lastDay || null, daysStored: (st.days || []).length, backfilled: st.backfilled || null, running: eodState.running, backfill: eodState.backfill, lastError: eodState.lastError }); }
     if (url.pathname === "/api/eod/run" && req.method === "POST") { if (currentUser().role !== "owner") return reply(res, 403, { message: "Owner only." }); runEod().catch(() => {}); return reply(res, 202, { started: true }); }
@@ -5337,6 +5358,10 @@ async function appHandler(req, res, url) {
         };
         const monthOf = v => { const m = String(v || "").slice(0, 7); if (!MONTH_RE.test(m)) throw new Error("Pick a month."); return m; };
         if (req.method === "GET" && op === "") return reply(res, 200, await view(monthOf(url.searchParams.get("month") || istDay().slice(0, 7))));
+        if (req.method === "GET" && op === "insights") { // this month against last month / your usual / last year, 12-month trend
+          const st = await expenseStore(), vs = String(url.searchParams.get("vs") || "prev");
+          return reply(res, 200, expenseInsights(st.months, monthOf(url.searchParams.get("month") || istDay().slice(0, 7)), { vs: /^(prev|avg3|lastyear|\d{4}-\d{2})$/.test(vs) ? vs : "prev", today: istDay() }));
+        }
         if (req.method === "GET" && op === "year") { const st = await expenseStore(); return reply(res, 200, yearReport(st.months, monthOf(url.searchParams.get("month") || istDay().slice(0, 7)), { budgets: st.budgets })); }
         if (req.method === "GET" && op === "money-map.xlsx") { // one month in the Money Map layout (expenses, investments, portfolio)
           const month = monthOf(url.searchParams.get("month") || istDay().slice(0, 7)), st = await expenseStore(), nw = await networthView().catch(() => ({ lines: [] }));
@@ -5547,6 +5572,13 @@ async function appHandler(req, res, url) {
         };
         if (req.method === "GET" && !op) return reply(res, 200, await view());
         if (req.method === "GET" && op === "search") return reply(res, 200, { results: searchAmfi(await amfiNav({ wait: true }), url.searchParams.get("q"), 12) });
+        if (req.method === "POST" && op === "refresh") { // ⟳ Refresh: re-sync the accounts that hold funds, then today's official NAVs
+          const store = await readHoldStore(), scope = (await holdAccounts()).filter(a => (store.accounts?.[a.id]?.mf || []).length), synced = [];
+          for (const a of scope) synced.push(await Promise.race([syncStoredAccount(a), new Promise(r => setTimeout(() => r({ id: a.id, label: a.label, ok: false, error: "the broker took too long: try again" }), 30e3).unref())]));
+          const before = amfiMem?.at || 0; await amfiNav({ wait: true, force: true });
+          const amfiOk = (amfiMem?.at || 0) > before, navDates = Object.values(amfiMem?.byIsin || {}).map(x => x[1]).filter(Boolean).sort();
+          return reply(res, 200, { ...(await view()), refreshed: { synced, nav: { ok: amfiOk, latest: navDates.at(-1) || null, error: amfiOk ? null : "AMFI didn't answer: showing the last NAVs it sent" } } });
+        }
         if (req.method !== "POST") return reply(res, 404, { message: "Unknown mutual fund operation." });
         const b = await readBody(req), st = await readJson(otherFile(), {}); st.mf ||= [];
         let notice = null; const now = new Date().toISOString();

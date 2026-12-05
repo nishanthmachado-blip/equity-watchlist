@@ -32,6 +32,20 @@
     $("#mfHow").open = !v.funds.length;
   }
   async function load() { try { $("#mfStatus").textContent = ""; mf = await api("/api/mf"); render(); } catch (e) { $("#mfStatus").textContent = e.message; } }
+  // ⟳ Refresh: re-sync the broker accounts that hold funds, then today's official NAVs (AMFI)
+  async function refresh() {
+    const b = $("#mfRefresh"); if (b.disabled) return; b.disabled = true; const label = b.textContent; b.textContent = "⟳ Refreshing…";
+    $("#mfStatus").textContent = "Syncing your fund accounts and fetching today's NAVs (up to a minute)…";
+    try {
+      const r = await api("/api/mf/refresh", {}); mf = r; render();
+      const s = r.refreshed || {}, bad = (s.synced || []).filter(x => !x.ok);
+      const msg = [(s.synced || []).length ? `${(s.synced || []).filter(x => x.ok).length} of ${s.synced.length} account${s.synced.length === 1 ? "" : "s"} synced` : "",
+        s.nav?.ok ? `NAVs from AMFI${s.nav.latest ? ` (as of ${day(s.nav.latest)})` : ""}` : s.nav?.error || ""].filter(Boolean).join(" · ");
+      $("#mfStatus").textContent = `${msg}${bad.length ? ` · ${bad.map(x => `${x.label}: ${x.error}`).join("; ")}` : ""}`;
+      window.toast?.(bad.length || !s.nav?.ok ? "Refreshed, with a problem: see the note above the table." : "Funds refreshed.", { kind: bad.length || !s.nav?.ok ? "bad" : "ok" });
+    } catch (e) { $("#mfStatus").textContent = e.message; }
+    finally { b.disabled = false; b.textContent = label; }
+  }
 
   async function importDialog() {
     let file = null;
@@ -79,6 +93,7 @@
     if (!$("#mfView")) return;
     $("#mfImport").onclick = () => importDialog();
     $("#mfAdd").onclick = () => editDialog();
+    $("#mfRefresh").onclick = refresh;
     $("#mfMail").onclick = () => { // casmail.js (+ screens.css) load on first use
       const go = () => window.casMailDialog(() => load());
       if (window.casMailDialog) return go();

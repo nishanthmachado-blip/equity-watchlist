@@ -224,3 +224,4 @@ body.standalone .tabbar{bottom:max(10px,env(safe-area-inset-bottom))!important}
   main .table-wrap.m-keep th,main .table-wrap.m-keep td{padding:6px 8px!important}
 }
 
+@media (max-width:420px){#exTabs .ex-tabfy,#exTabs .ex-tabic{display:none}}

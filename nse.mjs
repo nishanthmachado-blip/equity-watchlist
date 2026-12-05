@@ -16,7 +16,7 @@ export let lastNseStatus = null;
 let blockStreak = 0; // blocks in a row: 5 → 10 → 20 → 40 → 60 min (asking a site that blocks us only extends the ban)
 export const nseOk = () => { blockStreak = 0; };
 function block(where = "", status = "") { lastNseStatus = `${where} HTTP ${status}`.trim(); blockStreak++; cooldownUntil = Date.now() + Math.min(60 * 60e3, nseConfig.cooldownMs * 2 ** (blockStreak - 1)); cookieCache = null; return new NseBlocked(cooldownUntil, lastNseStatus); }
-const withTimeout = o => ({ ...o, signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(nseConfig.timeoutMs) : undefined });
+const withTimeout = (o, ms = nseConfig.timeoutMs) => ({ ...o, signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined });
 async function cookies(f) {
   if (cookieCache && Date.now() - cookieCache.at < 10 * 60 * 1000) return cookieCache.value;
   const r = await f(NSE_BASE(), withTimeout({ headers: { ...BROWSER, Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "none", "Upgrade-Insecure-Requests": "1" } }));
@@ -92,11 +92,12 @@ export function refreshFromNse(cached, nse) {
 // 52-week highs, most active securities, volume gainers). Best effort: NSE blocks many non-browser clients.
 // soft: a refusal (403 / 429) of this one request does not pause every other NSE request (used for index lists, which
 // NSE refuses for some indices while quotes still work)
-export async function fetchNseJson(apiPath, { referer = "https://www.nseindia.com/market-data/live-equity-market", fetchImpl = fetch, soft = false } = {}) {
+// timeoutMs: for big lists (every company's corporate actions for months) that NSE takes longer than a quote to send
+export async function fetchNseJson(apiPath, { referer = "https://www.nseindia.com/market-data/live-equity-market", fetchImpl = fetch, soft = false, timeoutMs = nseConfig.timeoutMs } = {}) {
   if (!/^\/api\/[A-Za-z0-9\-_/?=&.%]+$/.test(apiPath)) throw new Error("bad NSE path");
   const cd = nseCooldown(); if (cd) throw new NseBlocked(cd);
   const cookie = await cookies(fetchImpl);
-  const res = await fetchImpl(`${NSE_BASE()}${apiPath}`, withTimeout({ headers: { ...BROWSER, Accept: "*/*", "Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Site": "same-origin", Referer: referer, cookie } }));
+  const res = await fetchImpl(`${NSE_BASE()}${apiPath}`, withTimeout({ headers: { ...BROWSER, Accept: "*/*", "Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Site": "same-origin", Referer: referer, cookie } }, timeoutMs));
   if (res.status === 401) { cookieCache = null; throw new Error("NSE session expired (HTTP 401)"); }
   if (res.status === 403 || res.status === 429) { if (soft) throw Object.assign(new Error(`NSE refused this request (HTTP ${res.status})`), { refused: true }); throw block(apiPath, res.status); }
   if (res.status === 404) throw new Error(`NSE has no ${apiPath} endpoint (404)`);

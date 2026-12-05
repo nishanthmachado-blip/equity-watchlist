@@ -1,6 +1,6 @@
 {
   "name": "equity-watchlist-mvp",
-  "version": "5.83.2",
+  "version": "5.85.0",
   "private": true,
   "type": "module",
   "scripts": {

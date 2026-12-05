@@ -31,14 +31,25 @@
       el.querySelector("[data-go-events]").onclick = () => setView("events");
     } catch { el.hidden = true; }
   }
+  // Next 30 days | Dividends by month (divmonths.js, loaded the first time it is opened)
+  let evMode = (() => { try { return localStorage.getItem("ev-mode") || "upcoming"; } catch { return "upcoming"; } })(), dmJs = null;
+  const evModes = () => `<div class="md-seg ev-mode" role="group" aria-label="View">${[["upcoming", "Next 30 days"], ["months", "📅 Dividends by month"]].map(([k, l]) => `<button type="button" data-ev-mode="${k}" class="${evMode === k ? "active" : ""}" aria-pressed="${evMode === k}">${l}</button>`).join("")}</div>`;
+  const bindModes = () => $("#evTools").querySelectorAll("[data-ev-mode]").forEach(b => { b.onclick = () => { evMode = b.dataset.evMode; try { localStorage.setItem("ev-mode", evMode); } catch { /* private mode */ } eventsPage(); }; });
   async function eventsPage(force = false) {
     const body = $("#evBody"); body.innerHTML = '<p class="hint">Loading…</p>';
+    if (evMode === "months") {
+      $("#evTools").innerHTML = evModes(); bindModes();
+      if (!document.getElementById("screensCss")) { const l = document.createElement("link"); l.id = "screensCss"; l.rel = "stylesheet"; l.href = "screens.css"; document.head.appendChild(l); }
+      try { const X = await (dmJs ||= new Promise((ok, no) => { const sc = document.createElement("script"); sc.src = "divmonths.js"; sc.onload = () => ok(window.divMonths); sc.onerror = () => { dmJs = null; no(new Error("Could not load Dividends by month.")); }; document.head.appendChild(sc); })); await X.render(body); }
+      catch (e) { body.innerHTML = `<p class="avoid">${esc(e.message)}</p>`; }
+      return;
+    }
     try {
       const [x, eod] = await Promise.all([loadEvents(force), api("/api/eod/status").catch(() => null)]);
       const filters = { mine: "Holdings & swing", all: "Everything I track", swing: "Swing only", holding: "Holdings only" };
-      $("#evTools").innerHTML = `<label class="hint">Show <select class="ui-input" id="evFilter">${Object.entries(filters).map(([k, l]) => `<option value="${k}"${k === evFilter ? " selected" : ""}>${l}</option>`).join("")}</select></label><button type="button" class="ghost" id="evRefresh">⟳ Check again</button>
+      $("#evTools").innerHTML = `${evModes()}<label class="hint">Show <select class="ui-input" id="evFilter">${Object.entries(filters).map(([k, l]) => `<option value="${k}"${k === evFilter ? " selected" : ""}>${l}</option>`).join("")}</select></label><button type="button" class="ghost" id="evRefresh">⟳ Check again</button>
         <span class="hint">${x.updatedAt ? `Updated ${new Date(x.updatedAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : "Not fetched yet"}${x.sources ? ` · corporate actions from ${esc(x.sources.actions)}, results dates from ${esc(x.sources.events)}` : ""}${eod?.lastDay ? ` · NSE daily prices to ${esc(eod.lastDay)}${eod.backfill && eod.running ? ` (filling history ${eod.backfill.done}/${eod.backfill.total})` : ""}` : ""}</span>`;
-      $("#evFilter").onchange = e => { evFilter = e.target.value; eventsPage(); };
+      bindModes(); $("#evFilter").onchange = e => { evFilter = e.target.value; eventsPage(); };
       $("#evRefresh").onclick = async () => { await api("/api/events/refresh", {}); window.toast?.("Checking NSE for new results dates and corporate actions…", { ms: 3000 }); setTimeout(() => eventsPage(true), 8000); };
       const keep = e => evFilter === "all" || (evFilter === "mine" ? e.where.includes("holding") || e.where.includes("swing") : e.where.includes(evFilter));
       const list = x.events.filter(keep), by = new Map();

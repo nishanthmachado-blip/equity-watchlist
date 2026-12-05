@@ -166,7 +166,7 @@ export function normalizeMfHoldings(json) {
   return list.map(h => {
     const units = n(h.quantity ?? h.units), avg = n(h.average_price ?? h.avg_price), nav = n(h.last_price ?? h.nav);
     const invested = avg !== null && units !== null ? avg * units : null, value = nav !== null && units !== null ? nav * units : null;
-    return { isin: String(h.tradingsymbol || h.isin || "").toUpperCase(), name: String(h.fund || h.scheme_name || h.name || h.tradingsymbol || "").trim(), folio: h.folio ? String(h.folio) : null, units: units === null ? null : Math.round(units * 1000) / 1000, avgNav: r2(avg), nav: r2(nav), navDate: h.last_price_date || null, invested: r2(invested), value: r2(value), pnl: r2(n(h.pnl) ?? (invested !== null && value !== null ? value - invested : null)) };
+    return { isin: String(h.tradingsymbol || h.isin || "").toUpperCase(), name: String(h.fund || h.scheme_name || h.name || h.tradingsymbol || "").trim(), folio: h.folio ? String(h.folio) : null, units: units === null ? null : Math.round(units * 1000) / 1000, avgNav: r2(avg), nav: r2(nav), navDate: h.last_price_date || null, invested: r2(invested), value: r2(value), pnl: r2(invested !== null && value !== null ? value - invested : n(h.pnl)) };
   }).filter(h => h.isin && h.units > 0);
 }
 export function normalizeLtp(json) {

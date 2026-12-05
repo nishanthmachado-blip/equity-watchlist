@@ -13,11 +13,15 @@
   const shiftM = (m, n) => { const [y, mo] = m.split("-").map(Number), d = new Date(Date.UTC(y, mo - 1 + n, 1)); return d.toISOString().slice(0, 7); };
   const TYPE_ICON = { needs: "🧱", wants: "🎈", invest: "📈", unplanned: "⚡" };
   let month = (() => { try { return localStorage.getItem("exp-month") || ist().slice(0, 7); } catch { return ist().slice(0, 7); } })(), tab = "month", d = null, y = null;
+  // Insights tab (expinsights.js): loaded the first time it is opened
+  let xiJs = null;
+  const insightsJs = () => (xiJs ||= new Promise((ok, no) => { const sc = document.createElement("script"); sc.src = "expinsights.js"; sc.onload = () => ok(window.expInsights); sc.onerror = () => { xiJs = null; no(new Error("could not load the Insights tab")); }; document.head.appendChild(sc); }));
   const remember = () => { try { localStorage.setItem("exp-month", month); } catch { /* private mode */ } };
   async function load() {
     $("#exMonth").textContent = monName(month); $("#exTabs").querySelectorAll("[data-tab]").forEach(b => b.classList.toggle("active", b.dataset.tab === tab));
     try {
       if (tab === "year") { y = await api(`/api/expenses/year?month=${month}`); renderYear(); }
+      else if (tab === "insights") { const X = await insightsJs(); await X.render($("#exBody"), month, { onMonth: m => { month = m; remember(); load(); } }); }
       else { d = await api(`/api/expenses?month=${month}`); render(); }
     } catch (e) { $("#exBody").innerHTML = `<p class="hint">Could not load: ${esc(e.message)}</p>`; }
   }

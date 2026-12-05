@@ -1,5 +1,28 @@
 # Equity Watchlist MVP
 
+## v5.85.0: Dividends by month, ⟳ Refresh on Mutual funds
+
+- **Results & dividends → 📅 Dividends by month:** tap any months (Jan, Feb, Jul, Nov… or Next 3 months / All 12 / Jan–Mar) to see which of your stocks pay then, the amount per share, what it comes to on your shares, the yield, and how regularly each has paid in that month ("6 of 7 yrs"). Each month's bar is what your shares are likely to earn: the ex-date and amount NSE has announced, else what the company paid in that month last year. Stocks that paid in a month before but not last year are listed separately and not counted. Switch between stocks you hold and everything you track; missing dividend history is fetched in the background.
+- **Mutual funds → ⟳ Refresh:** re-syncs the broker accounts that hold your funds (Zerodha Coin, INDmoney…) and fetches today's official NAVs from AMFI straight away (before, NAVs were checked every 6 hours). Says which accounts synced, which need a login, and the NAV date.
+- **Results & dividends:** NSE's corporate-action and results lists get 30 s to answer (they are big and were timing out at 8 s), and a check that gets nothing is tried again after 30 minutes instead of 12 hours.
+
+## v5.84.1: Mutual fund P/L fixed
+
+- Mutual funds showed **+₹0 / 0.0%** P/L on every Zerodha Coin fund. Zerodha's fund list (through Kite) sends a P/L of 0; the app used it whenever the sync already carried the latest NAV. P/L is now always current value − invested, for every fund, on Mutual funds, Holdings and Net worth. No re-sync needed: the page shows it on the next load.
+
+## v5.84.0: Expense insights
+
+Monthly expenses has a new **📊 Insights** tab (between Month and Year):
+
+- **Compare with** last month, your usual (average of the 3 months before), the same month last year, or any month you pick. A month still in progress is compared day for day (1–10 Dec against 1–10 Nov), with where it is on track to end.
+- **What changed:** plain-language headlines, e.g. "Food delivery up ₹2,856 (+42%): 15 spends vs 10, mostly Swiggy".
+- **Where you spent more, and less:** every category that moved, with the items behind it and how many times.
+- **Charts:** month-by-month spends for the last 12 months stacked by category (hover or tap for the split, tap a month to open it), and a running-total line for this month against the comparison.
+- **Where the money goes:** every category over 12 months, most expensive first, with a small bar per month, your usual per month and this month against it.
+- **Top items** and **biggest single spends** for the month.
+
+Daily spends only: budget lines (rent, EMIs, SIPs) stay on the Month tab, because a Grocery budget line is the same money as the grocery spends. Private to your login, never sent to Ask AI.
+
 ## v5.83.2: Values in plain colour, only profit and loss in green or red
 
 - Holdings: **Current value** is now plain black (the summary card stays blue); only the **P/L** column is green or red.
