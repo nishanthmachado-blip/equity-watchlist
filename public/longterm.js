@@ -60,7 +60,7 @@
     if (!d.themes.length) {
       $("#ltSum").innerHTML = "";
       $("#ltBody").innerHTML = `<div class="report-card lt-empty"><h3>🧭 Plan your long-term stocks by theme</h3><p>Put the stocks you want to own for years into themes (Growth, Dividends, Others…). The app watches them and tells you when one gets cheap enough to <b>buy in bulk</b>: in its buy zone, a set % under its 52-week high, or (for dividend themes) a high enough yield.</p>
-        <p class="hint">Fastest way: copy the columns from your spreadsheet (theme names on the top row) and paste them here.</p><div class="toolbar"><button type="button" data-lt="paste">📋 Paste my list</button><button type="button" class="ghost" data-lt="new">+ Start an empty theme</button></div></div>`;
+        <p class="hint">Fastest way: copy the columns from your spreadsheet (theme names on the top row) and paste them here.</p><div class="toolbar"><button type="button" data-lt="presets">✨ Start from a ready-made theme</button><button type="button" class="ghost" data-lt="paste">📋 Paste my list</button><button type="button" class="ghost" data-lt="new">+ Start an empty theme</button></div></div>`;
       $("#ltNotes").innerHTML = ""; return;
     }
     const c = d.counts;
@@ -186,6 +186,34 @@
     if (out) await save(out, "Plan saved. Prices and valuations for new stocks load in the background.");
   }
 
+  // Ready-made themes: pick one or more (each with a short "why"), untick stocks you don't want, and they join the plan
+  // (merged into a theme of the same name). Starting lists, not advice: the page values each stock as usual.
+  async function presets() {
+    let list; try { list = (await api("/api/themes/presets")).presets; } catch (e) { window.toast?.(esc(e.message), { kind: "bad" }); return; }
+    const have = new Map(data.themes.map(t => [t.name.toLowerCase(), t])), room = 8 - data.themes.length;
+    const out = await window.ui.dialog({ title: "Ready-made themes", icon: "✨", okText: "Add to my plan", wide: true,
+      message: `Starting lists of well-known listed companies in each theme. Tick the themes you want and untick any stock you'd rather leave out. The page then values every stock and tells you when one is cheap enough to buy in bulk. These are not recommendations.${room < 3 ? ` Your plan has room for ${Math.max(0, room)} more theme${room === 1 ? "" : "s"} (8 at most); a theme with the same name as one of yours is merged into it.` : ""}`,
+      bodyHtml: `<div class="lt-presets">${list.map(p => { const mine = have.get(p.name.toLowerCase()), inPlan = new Set((mine?.rows || []).map(r => r.symbol));
+        return `<section class="lt-preset" data-p="${esc(p.id)}"><label class="lt-ph"><input type="checkbox" data-pick="${esc(p.id)}"><span class="lt-pi" aria-hidden="true">${p.icon}</span><span><b>${esc(p.name)}</b>${mine ? ' <small class="chip v-none">in your plan</small>' : ""}<small>${esc(p.why)}</small></span></label>
+          <div class="lt-pstocks">${p.stocks.map((s, i) => `<label class="lt-ps${s.ok ? "" : " off"}" title="${esc(s.name)}${s.renamed ? ` (now ${esc(s.symbol)}, was ${esc(s.renamed)})` : ""}${s.ok ? "" : ": not found in the current stock list"}"><input type="checkbox" data-s="${i}"${s.ok && !inPlan.has(s.symbol) ? " checked" : ""}${s.ok ? "" : " disabled"}><span>${esc(s.symbol)}</span></label>`).join("")}</div></section>`; }).join("")}</div>`,
+      onOpen: box => box.addEventListener("change", e => { const sec = e.target.closest(".lt-preset"); if (e.target.matches("[data-s]") && e.target.checked) sec.querySelector("[data-pick]").checked = true; sec.classList.toggle("on", sec.querySelector("[data-pick]").checked); }),
+      collect: box => {
+        const picked = list.filter(p => box.querySelector(`[data-pick="${p.id}"]`).checked);
+        if (!picked.length) throw new Error("Tick at least one theme.");
+        const plan = plainPlan(); let fresh = 0;
+        for (const p of picked) {
+          const syms = p.stocks.filter((s, i) => s.ok && box.querySelector(`[data-p="${p.id}"] [data-s="${i}"]`).checked).map(s => ({ symbol: s.symbol, name: s.name, exchange: s.exchange }));
+          if (!syms.length) throw new Error(`${p.name}: tick at least one stock.`);
+          const same = plan.themes.find(t => t.name.toLowerCase() === p.name.toLowerCase());
+          if (same) { const own = new Set(same.symbols.map(s => s.symbol)); same.symbols.push(...syms.filter(s => !own.has(s.symbol))); continue; }
+          fresh++; plan.themes.push({ name: p.name, icon: p.icon, dipPct: p.dipPct, minYield: p.minYield, targetPct: "", bulk: 50000, symbols: syms });
+        }
+        if (data.themes.length + fresh > 8) throw new Error(`Your plan holds 8 themes at most: tick ${Math.max(0, 8 - data.themes.length)} or fewer new ones, or remove one of yours first.`);
+        return { plan, n: picked.length };
+      } });
+    if (out) await save(out.plan, `${out.n} theme${out.n === 1 ? "" : "s"} added. Prices and valuations for new stocks load in the background.`);
+  }
+
   const init = () => {
     const v = $("#ltView"); if (!v) return;
     wireDrag(v);
@@ -195,7 +223,7 @@
       if (mv) { const list = data.themes.map(t => t.id), i = list.indexOf(mv.dataset.id), j = i + Number(mv.dataset.move); if (j < 0 || j >= list.length) return; [list[i], list[j]] = [list[j], list[i]]; reorder(list); return; }
       const jump = e.target.closest("[data-jump]"); if (jump) { document.getElementById(`lt-${jump.dataset.jump}`)?.scrollIntoView({ behavior: "smooth", block: "start" }); return; }
       const b = e.target.closest("[data-lt]");
-      if (b) { const k = b.dataset.lt; if (k === "paste") paste(); else if (k === "new") editTheme(null); else if (k === "settings") settings(); else if (k === "reload") load(); else if (k === "edit") editTheme(data.themes.find(t => t.id === b.dataset.id)); return; }
+      if (b) { const k = b.dataset.lt; if (k === "paste") paste(); else if (k === "presets") presets(); else if (k === "new") editTheme(null); else if (k === "settings") settings(); else if (k === "reload") load(); else if (k === "edit") editTheme(data.themes.find(t => t.id === b.dataset.id)); return; }
       if (e.target.closest("button, a, input, select")) return;
       const row = e.target.closest("[data-sym]"); if (row && typeof window.openStockSheet === "function") window.openStockSheet(row.dataset.sym, { back: "Long-term themes" });
     });

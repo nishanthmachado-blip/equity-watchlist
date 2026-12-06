@@ -90,6 +90,7 @@ import { buildSplit, sanitizeInvestPlan, DEFAULT_INVEST_PLAN, investKey } from "
 import { exportRows, toCsvAll, toSheets, parseImport, spendKey } from "./expensesio.mjs";
 import { expenseInsights } from "./expinsights.mjs";
 import { dividendMonths } from "./divmonths.mjs";
+import { THEME_PRESETS, checkPresets } from "./themepresets.mjs";
 import { parseTrackerText, resolveName as trackerResolve, entryLevels, groupSummary as trackerSummary } from "./sectortracker.mjs";
 import { createStockScans, KINDS as SS_KINDS } from "./stockscans.mjs";
 import { fiveRules, garp as garpCheck, kindOf as qualityKind, qualityView, sanitizeSettings as qualitySettingsClean, DEFAULTS as QUALITY_DEFAULTS } from "./quality.mjs";
@@ -6123,6 +6124,10 @@ async function appHandler(req, res, url) {
         await withUserLock(async () => { const prev = await readJson(themePlanFile(), null); await writeJson(themePlanFile(), sanitizeThemePlan(b, prev)); });
         themeTrackAt.delete(currentUser().id); return reply(res, 200, await themesView());
       } catch (e) { return reply(res, 400, { message: e.message }); }
+    }
+    if (url.pathname === "/api/themes/presets" && req.method === "GET") { // ready-made themes, symbols checked against the scrip master
+      const master = (await scripMaster()).list || [];
+      return reply(res, 200, { presets: checkPresets(THEME_PRESETS, master.length > 500 ? master : [], n => trackerResolve(master, n)) });
     }
     if (url.pathname === "/api/themes/paste" && req.method === "POST") { // a pasted list → themes with NSE symbols to confirm
       const { text } = await readBody(req), groups = parseThemePaste(String(text || "").slice(0, 20000));

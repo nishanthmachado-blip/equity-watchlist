@@ -828,7 +828,12 @@ const THEMES=[
   {id:"regal",group:"redesign",name:"Regal",desc:"Deep navy and gold: a private-banking feel",dark:true,skin:true,menuLeft:true,sw:["#0b1326","#d6b25e","#eef1f8"]},
   {id:"mono",group:"redesign",name:"Mono",desc:"Black and white only, hairlines and big numbers",dark:false,skin:true,menuLeft:true,sw:["#ffffff","#0a0a0a","#0f8a43"]},
   {id:"breeze",group:"redesign",name:"Breeze",desc:"Broker-terminal style: plain white, soft blue, slim header, tight rows",dark:false,skin:true,menuLeft:true,sw:["#ffffff","#3b7dd8","#e0464a"]},
-  {id:"breeze-night",group:"redesign",name:"Breeze night",desc:"The Breeze terminal look on charcoal",dark:true,skin:true,menuLeft:true,sw:["#191a1d","#5b9cf0","#4cc27e"]}
+  {id:"breeze-night",group:"redesign",name:"Breeze night",desc:"The Breeze terminal look on charcoal",dark:true,skin:true,menuLeft:true,sw:["#191a1d","#5b9cf0","#4cc27e"]},
+  {id:"ocean",group:"redesign",name:"Ocean",desc:"Crisp white with a deep sea-blue header",dark:false,skin:true,menuLeft:true,sw:["#f3f8fb","#0e6fa8","#1b93c4"]},
+  {id:"lavender",group:"redesign",name:"Lavender",desc:"Soft pastel violet, extra-rounded cards",dark:false,skin:true,menuLeft:true,sw:["#f7f5fc","#7c5cd6","#c07ad8"]},
+  {id:"sunlight",group:"redesign",name:"Sunlight (high contrast)",desc:"Black on white, bigger text, firm borders: easy to read outdoors",dark:false,skin:true,menuLeft:true,sw:["#ffffff","#000000","#0040b0"]},
+  {id:"mocha",group:"redesign",name:"Mocha",desc:"Warm coffee-brown dark with caramel accents",dark:true,skin:true,menuLeft:true,sw:["#1a1512","#d89a5b","#f1e7dc"]},
+  {id:"arctic",group:"redesign",name:"Arctic night",desc:"Cool blue-grey dark with frosty cyan",dark:true,skin:true,menuLeft:true,sw:["#20252f","#88c0d0","#e5e9f0"]}
 ];
 function currentThemeId(){let id=null,chosen=null;try{id=localStorage.getItem("equity-skin");chosen=localStorage.getItem("equity-skin-chosen")}catch{}if(chosen&&THEMES.some(t=>t.id===id))return id;return "indigo"}
 function applyTheme(id){

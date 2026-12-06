@@ -1,5 +1,11 @@
 # Equity Watchlist MVP
 
+## v5.90.0: New colour themes and ready-made investing themes
+
+- **Five new colour themes** in the 🎨 picker: **Ocean** (white with a deep sea-blue header), **Lavender** (soft pastel violet, extra-rounded), **Sunlight (high contrast)** (black on white, bigger text, firm borders, for reading outdoors), **Mocha** (warm coffee-brown dark with caramel) and **Arctic night** (cool blue-grey dark with frosty cyan). Green and red stay for gains and losses only.
+- **Long-term themes → ✨ Ready-made themes:** 12 starting lists of well-known listed companies: Power & grid, Defence, Electronics manufacturing, Capital markets, Pharma CDMO & APIs, Railways, Premium consumption, Hospitals & diagnostics, Renewable energy, Dividend payers (3% minimum yield), Digital/AI & data centres, EV & auto parts. Each has a one-line reason and its own dip level. Tick the themes, untick any stock, and they join your plan (merged into a theme of the same name; 8 themes at most). Symbols are checked against the current stock list, a renamed company is found by its name, and one no longer listed is shown struck out. Starting points, not recommendations: the page values every stock as usual.
+- New theme icons: 💊 🚆 🛍️ 🏥 ☀️ 🤖 🚗 🏗️.
+
 ## v5.89.0: Sector tracker
 
 - **New menu entry 📌 Sector tracker** (Find stocks): keep your sector-wise lists in one place. **＋ Paste a list** takes a list the way you wrote it (a sector on its own line such as "1. Optical Fiber", "Pharma:" or "## Auto", its stocks under it, one per line or comma-separated). Company names are matched to NSE/BSE symbols for you; a name that can't be matched shows likely matches, a box to type the symbol, or "Not listed" (for unlisted or upcoming IPOs such as NSE, ESDS or Milky Mist).

@@ -5,7 +5,7 @@ import fs from "node:fs/promises";
 const read = f => fs.readFile(new URL(`../${f}`, import.meta.url), "utf8");
 test("themes: Clean / Clean night exist everywhere they must (menu list, early head script, styles)", async () => {
   const [html, app, css] = await Promise.all(["public/index.html", "public/app.js", "public/redesigns.css"].map(read));
-  for (const id of ["clean", "clean-night", "saffron", "onyx", "chilli", "sage", "regal", "mono", "breeze", "breeze-night"]) {
+  for (const id of ["clean", "clean-night", "saffron", "onyx", "chilli", "sage", "regal", "mono", "breeze", "breeze-night", "ocean", "lavender", "sunlight", "mocha", "arctic"]) {
     assert.match(app, new RegExp(`id:"${id}",group:"redesign"`));
     assert.match(html, new RegExp(`"${id}":\\[`), "head script knows the theme (no flash of the default look)");
     assert.match(css, new RegExp(`\\[data-skin="${id}"\\]`));

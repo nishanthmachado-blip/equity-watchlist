@@ -9,7 +9,7 @@ const fin = v => Number.isFinite(v);
 const r0 = v => Math.round(v), r1 = v => Math.round(v * 10) / 10, r2 = v => Math.round(v * 100) / 100;
 const txt = (v, n) => String(v ?? "").replace(/[<>]/g, "").trim().slice(0, n);
 const RICH = new Set(["Rich", "Very rich"]);
-export const THEME_ICONS = ["🚀", "💰", "🧩", "🏦", "⚡", "🌱", "🛡️", "🏭"];
+export const THEME_ICONS = ["🚀", "💰", "🧩", "🏦", "⚡", "🌱", "🛡️", "🏭", "💊", "🚆", "🛍️", "🏥", "☀️", "🤖", "🚗", "🏗️"];
 // sensible defaults by theme name
 export function themeDefaults(name = "") {
   if (/divid|divident|income|yield/i.test(name)) return { icon: "💰", dipPct: 15, minYield: 3, targetPct: 30 };
