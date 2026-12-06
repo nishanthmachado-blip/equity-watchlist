@@ -1,5 +1,10 @@
 # Equity Watchlist MVP
 
+## v5.90.1: "STLTECH-BE" fix
+
+- Zerodha's instrument list writes an NSE stock outside the regular series with the series on the symbol (`HFCL-BE`, `STLTECH-BE`; `-SM`/`-ST` for SME boards). The company list now keeps the bare symbol (`HFCL`, `STLTECH`), which is what NSE quotes, Yahoo, TradingView and your holdings use. Saved lists are fixed on load, and Sector tracker rows saved as `…-BE` switch to the bare symbol by themselves, then fetch their price history.
+- Sector tracker: a stock with no price history now says so (and why) instead of "Fetching price history…" forever.
+
 ## v5.90.0: New colour themes and ready-made investing themes
 
 - **Five new colour themes** in the 🎨 picker: **Ocean** (white with a deep sea-blue header), **Lavender** (soft pastel violet, extra-rounded), **Sunlight (high contrast)** (black on white, bigger text, firm borders, for reading outdoors), **Mocha** (warm coffee-brown dark with caramel) and **Arctic night** (cool blue-grey dark with frosty cyan). Green and red stay for gains and losses only.

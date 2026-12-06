@@ -152,3 +152,27 @@ test("Sector tracker: import, fix a name, rearrange, chart lines and TradingView
     assert.deepEqual(d.groups.map(g => g.title), ["Cooling"]);
   } finally { await s.stop(); delete process.env.TRACKER_FETCH; }
 });
+
+test("symbols listed with their NSE series (HFCL-BE) become the bare symbol, here and in saved tracker rows", async () => {
+  const { cleanMasterList } = await import("../scripmaster.mjs");
+  const out = cleanMasterList([{ symbol: "HFCL-BE", name: "Hfcl", exchange: "NSE" }, { symbol: "STLTECH-BE", name: "Old", exchange: "NSE" }, { symbol: "STLTECH", name: "Sterlite Technologies", exchange: "NSE" }, { symbol: "BAJAJ-AUTO", name: "Bajaj Auto", exchange: "NSE" }, { symbol: "NAM-INDIA", name: "Nippon", exchange: "NSE" }]);
+  assert.deepEqual(out.map(x => x.symbol), ["HFCL", "STLTECH", "BAJAJ-AUTO", "NAM-INDIA"]);
+  assert.equal(out[1].name, "Sterlite Technologies"); // the regular-series entry wins
+  process.env.TRACKER_FETCH = "0";
+  const s = await startTestServer({ prefix: "ew-tk-be-" });
+  try {
+    const filler = Array.from({ length: 520 }, (_, i) => ({ symbol: `FILL${i}`, name: `Placeholder Trading ${i} Limited`, exchange: "NSE" }));
+    await fs.writeFile(path.join(s.dataDir, "scrip-master.json"), JSON.stringify({ fetchedAt: Date.now(), source: "Zerodha instrument list (NSE + BSE)", list: [{ symbol: "HFCL-BE", name: "Hfcl", exchange: "NSE", token: 5 }, { symbol: "STLTECH-BE", name: "Sterlite Technologies", exchange: "NSE", token: 6 }, ...filler] }));
+    const post = async (p, b) => (await fetch(s.base + p, { method: "POST", headers: { "Content-Type": "application/json", Cookie: s.cookie }, body: JSON.stringify(b) })).json();
+    let d = await post("/api/tracker/import", { text: "Optical Fiber\n* Sterlite Technologies\n* HFCL" });
+    assert.deepEqual(d.groups[0].rows.map(r => r.symbol), ["STLTECH", "HFCL"]);
+    // a row saved earlier as STLTECH-BE is shown and saved as STLTECH
+    const userDir = path.dirname((await fs.readdir(s.dataDir, { recursive: true })).map(f => path.join(s.dataDir, f)).find(f => f.endsWith("tracker.json")));
+    const file = path.join(userDir, "tracker.json"), t = JSON.parse(await fs.readFile(file, "utf8"));
+    t.groups[0].items[0].symbol = "STLTECH-BE"; await fs.writeFile(file, JSON.stringify(t));
+    d = await (await fetch(s.base + "/api/tracker", { headers: { Cookie: s.cookie } })).json();
+    assert.equal(d.groups[0].rows[0].symbol, "STLTECH");
+    assert.equal(JSON.parse(await fs.readFile(file, "utf8")).groups[0].items[0].symbol, "STLTECH");
+    assert.equal(d.groups[0].rows[0].fetching, false);
+  } finally { await s.stop(); delete process.env.TRACKER_FETCH; }
+});

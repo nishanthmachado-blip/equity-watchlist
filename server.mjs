@@ -76,7 +76,7 @@ import { decideHoldSell, dailyVol } from "./decide.mjs";
 import { fetchBhavcopy, fetchIndexCloses, mergeBars, weekdaysBack, dayToT, INDEX_KEYS } from "./eod.mjs";
 import { snapshot as swingSnapshot, rankIdeas, positionHealth } from "./swingideas.mjs";
 import { validToken, maskToken, botInfo, findChat, sendTelegram, pushAlerts } from "./notify.mjs";
-import { SEED as SCRIP_SEED, parseKiteInstruments, parseNseEquityList, mergeMaster, searchMaster } from "./scripmaster.mjs";
+import { SEED as SCRIP_SEED, parseKiteInstruments, parseNseEquityList, mergeMaster, searchMaster, cleanMasterList } from "./scripmaster.mjs";
 import { US_POPULAR, cleanUsSymbol, parseSecTickers, searchTickers, seriesFromFacts, usValuation, fetchUsPrices, fetchSecJson, companyFactsUrl, SEC_TICKERS_URL } from "./us.mjs";
 import { LISTS as MARKET_LISTS, parseNseList, rankFromQuotes } from "./market.mjs";
 import { parseOrderAnnouncements, mergeOrders, rankOrderWinners } from "./orders.mjs";
@@ -1677,7 +1677,7 @@ let scripMem = null, scripLoading = null;
 async function scripMaster() {
   if (scripMem && Date.now() - scripMem.fetchedAt < 7 * 864e5) return scripMem;
   const saved = await readJson(scripFile, null);
-  if (saved?.list?.length > 500) { scripMem = saved; if (Date.now() - saved.fetchedAt > 7 * 864e5 || (/Zerodha/.test(saved.source || "") && !saved.list.some(x => x.token))) refreshScripMaster(); return saved; } // older lists lack Kite instrument tokens
+  if (saved?.list?.length > 500) { if (saved.list.some(x => x.exchange === "NSE" && /-(EQ|BE|BZ|BL|SM|ST|IL)$/.test(x.symbol))) saved.list = cleanMasterList(saved.list); /* lists saved before v5.90.1 kept "HFCL-BE" */ scripMem = saved; if (Date.now() - saved.fetchedAt > 7 * 864e5 || (/Zerodha/.test(saved.source || "") && !saved.list.some(x => x.token))) refreshScripMaster(); return saved; } // older lists lack Kite instrument tokens
   refreshScripMaster();
   return scripMem || { fetchedAt: 0, source: "built-in list", list: SCRIP_SEED };
 }
@@ -2469,23 +2469,27 @@ async function trackerBars(sym, ex) {
   if (stale && process.env.TRACKER_FETCH !== "0") { trackerQueue.add(`${ex}:${sym}`); fillTrackerBars(); }
   let bars = cached?.bars || [];
   if (own.length && bars.length) { const lastT = bars.at(-1).t; bars = [...bars, ...own.filter(b => b.t > lastT + 3600)]; } else if (!bars.length) bars = own;
-  return { bars, source: cached?.bars?.length ? "Yahoo + NSE closes" : own.length ? "NSE closes" : null, pending: stale };
+  return { bars, source: cached?.bars?.length ? "Yahoo + NSE closes" : own.length ? "NSE closes" : null, pending: stale && process.env.TRACKER_FETCH !== "0", error: cached?.error || null };
 }
 async function trackerLevelsFor(sym, ex) { const { bars } = await trackerBars(sym, ex), live = livePriceCache.get(`${ex}:${sym}`); return entryLevels(bars, live && live.at > (bars.at(-1)?.t || 0) * 1000 ? live.price : null); }
 async function trackerView() {
   const t = await readJson(trackerFile(), { groups: [] }); let pending = 0;
+  { // items matched before v5.90.1 could carry the NSE series ("STLTECH-BE"): use the bare symbol
+    let fixed = false; for (const g of t.groups) for (const it of g.items) if (it.symbol && it.exchange !== "BSE" && cleanSymbol(it.symbol) !== it.symbol) { it.symbol = cleanSymbol(it.symbol); fixed = true; }
+    if (fixed) await withUserLock(async () => { const cur = await readJson(trackerFile(), { groups: [] }); for (const g of cur.groups) for (const it of g.items) if (it.symbol && it.exchange !== "BSE") it.symbol = cleanSymbol(it.symbol); await writeJson(trackerFile(), cur); });
+  }
   const groups = [];
   for (const g of t.groups) {
     const rows = [];
     for (const it of g.items) {
-      let levels = null, source = null, day = null;
+      let levels = null, source = null, day = null, fetching = false, noHistory = null;
       if (it.symbol) {
-        const b = await trackerBars(it.symbol, it.exchange); if (b.pending && b.bars.length < 25) pending++;
+        const b = await trackerBars(it.symbol, it.exchange); if (b.pending && b.bars.length < 25) { pending++; fetching = true; } else if (b.bars.length < 25) noHistory = b.error || "no daily prices found";
         const live = livePriceCache.get(`${it.exchange}:${it.symbol}`), fresh = live && live.at > (b.bars.at(-1)?.t || 0) * 1000;
         levels = entryLevels(b.bars, fresh ? live.price : null); source = b.source;
         if (live?.prevClose > 0 && live.price > 0) day = Math.round((live.price / live.prevClose - 1) * 1000) / 10; else if (b.bars.length >= 2) day = Math.round((b.bars.at(-1).c / b.bars.at(-2).c - 1) * 1000) / 10;
       }
-      rows.push({ ...it, levels, source, day });
+      rows.push({ ...it, levels, source, day, fetching, noHistory });
     }
     groups.push({ id: g.id, title: g.title, rows, summary: trackerSummary(rows) });
   }
@@ -4678,7 +4682,7 @@ async function appHandler(req, res, url) {
           const it = g.items.find(x => x.id === b.itemId);
           if (b.remove && it) g.items = g.items.filter(x => x !== it);
           else if (b.unlisted && it) Object.assign(it, { status: "unlisted", symbol: null });
-          else if (it && b.symbol && /^[A-Z0-9&-]{1,20}$/.test(String(b.symbol).toUpperCase())) Object.assign(it, { symbol: String(b.symbol).toUpperCase(), exchange: b.exchange === "BSE" ? "BSE" : "NSE", name: String(b.name || it.name).slice(0, 80), status: "ok", candidates: [] });
+          else if (it && b.symbol && /^[A-Z0-9&-]{1,20}$/.test(String(b.symbol).toUpperCase())) Object.assign(it, { symbol: b.exchange === "BSE" ? String(b.symbol).toUpperCase() : cleanSymbol(b.symbol), exchange: b.exchange === "BSE" ? "BSE" : "NSE", name: String(b.name || it.name).slice(0, 80), status: "ok", candidates: [] });
           else if (b.add) g.items.push(...await trackerResolveAll(String(b.add).split(/\s*[,;\n]\s*/).map(x => x.trim()).filter(Boolean).slice(0, 30)));
           else if (b.retry && it) Object.assign(it, (await trackerResolveAll([it.input]))[0], { id: it.id });
           else { err = "Which stock?"; return; }

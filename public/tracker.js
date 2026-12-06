@@ -46,7 +46,7 @@
       <div class="tk-entry">${entry(L)}</div>
       <div class="tk-stop" title="Under the 20-day low or the 50-day average, whichever is lower, less half a day's average range">Stop <b>${inr(L.stop)}</b>${fin(L.risk) ? ` <small class="hint">${L.risk}% risk</small>` : ""}</div>
       <div class="tk-perf"><span title="From its 52-week high of ₹${L.hi52}">${pct(L.fromHi52, false)} <small class="hint">from high</small></span><span>3M ${chg(L.r3m)}</span></div>`
-      : `<div class="tk-wait hint">${d.pending ? "Fetching price history…" : "No price history yet."}</div>`}
+      : `<div class="tk-wait hint">${r.fetching ? "Fetching price history…" : `No daily prices for ${esc(r.symbol)} yet${r.noHistory && r.noHistory !== "no history" ? ` (${esc(r.noHistory)})` : ""}. If the symbol looks wrong, remove it and add the company again.`}</div>`}
       <div class="tk-act"><button type="button" class="ghost tk-ico" data-tk-chart="${esc(r.id)}" title="Chart with entry, zone and stop lines" aria-label="Chart ${esc(r.symbol)}">📈</button><a class="tk-ico tk-tv" href="${tvUrl(r)}" target="_blank" rel="noopener" title="Open in TradingView" aria-label="Open ${esc(r.symbol)} in TradingView">TV</a><button type="button" class="ghost tk-ico tk-x" data-tk-rm="${esc(r.id)}" aria-label="Remove ${esc(r.symbol)}" title="Remove from ${esc(g.title)}">✕</button></div></li>`;
   }
   function group(g, i) {

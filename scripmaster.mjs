@@ -37,6 +37,19 @@ export function parseKiteInstruments(csv) {
     const token = Number(c[ix("instrument_token")]);
     out.push({ symbol, name: titleCase(name), exchange: c[ix("segment")], ...(token > 0 ? { token } : {}) }); // token: for Kite price history
   }
+  return cleanMasterList(out);
+}
+// Zerodha lists an NSE stock outside the regular EQ series with the series on its symbol ("HFCL-BE" for trade-to-trade,
+// "-SM"/"-ST" for SME boards). Everywhere else (NSE quotes, Yahoo, TradingView, holdings) the stock is the bare symbol,
+// so the list keeps the bare one (the regular-series entry wins when both are there).
+const SERIES = /-(EQ|BE|BZ|BL|SM|ST|IL)$/;
+export function cleanMasterList(list) {
+  const out = [], seen = new Map();
+  for (const x of list || []) {
+    if (x?.exchange !== "NSE" || !SERIES.test(x.symbol || "")) { const k = `${x?.exchange}:${x?.symbol}`; if (seen.has(k)) { if (!seen.get(k).regular) out[seen.get(k).i] = x; } else { seen.set(k, { i: out.length, regular: true }); out.push(x); } continue; }
+    const symbol = x.symbol.replace(SERIES, ""), k = `NSE:${symbol}`;
+    if (!seen.has(k)) { seen.set(k, { i: out.length, regular: false }); out.push({ ...x, symbol, series: x.symbol.match(SERIES)[1] }); }
+  }
   return out;
 }
 // NSE EQUITY_L.csv: SYMBOL,NAME OF COMPANY,SERIES,DATE OF LISTING,PAID UP VALUE,MARKET LOT,ISIN NUMBER,FACE VALUE
