@@ -354,7 +354,40 @@
     $("#vsRecent").innerHTML = rows.map(r => { const c = classify(r); return `<tr data-sym="${esc(r.symbol)}"><td><div class="company">${esc(r.company)}</div><div class="ticker">${esc(r.symbol)}</div></td><td>${money(r.price)}</td><td>${verdictChip(c)}</td><td>${viewChip(r.view)}</td><td class="range">${r.zoneLow ? `${money(r.zoneLow)} – ${money(r.zoneHigh)}` : "—"}</td><td>${statusChip(r.status)}</td></tr>`; }).join("");
   }
   $("#vsRecent").addEventListener("click", e => { const tr = e.target.closest("tr[data-sym]"); if (tr) showResult(tr.dataset.sym); });
-  window.openHome = async () => { loadSwingStrip(); loadBrief(); await loadValuation(); renderRecent(); };
+  // ---- StockScans spotlight (top of Home): what it adds, Connect, then quick ways in
+  window.ssConnect = async () => { // opens StockScans' login in a new tab (opened on the click so it isn't blocked)
+    const win = window.open("", "_blank");
+    try { const r = await (await fetch("/api/stockscans/connect", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: "{}" })).json();
+      if (r.connected) { win?.close(); return true; } if (!r.authUrl) throw new Error(r.message || "StockScans did not answer");
+      if (win) win.location.href = r.authUrl; else location.href = r.authUrl;
+      for (let i = 0; i < 60; i++) { await new Promise(res => setTimeout(res, 3000)); const st = await (await fetch("/api/stockscans/status", { credentials: "same-origin" })).json().catch(() => ({})); if (st.connected) return true; }
+    } catch (e) { win?.close(); window.toast?.(e.message, { kind: "bad" }); }
+    return false;
+  };
+  async function loadSpot() {
+    const el = $("#ssSpot"); if (!el) return;
+    let st = {}; try { st = await (await fetch("/api/stockscans/status", { credentials: "same-origin" })).json(); } catch { return; }
+    window.__ssConnected = !!st.connected; window.aiRefreshQuick?.();
+    let hide = null; try { hide = localStorage.getItem("ss-spot"); } catch { /* private mode */ }
+    if (hide === (st.connected ? "connected" : "new")) { el.hidden = true; return; }
+    el.innerHTML = st.connected
+      ? `<div class="ss-spot-main"><span class="ss-tag">✓ StockScans connected</span><h3>Research any stock with StockScans</h3><p>Concall summaries, shareholding and insider / bulk deals, 400+ ratios and peers: on every stock page, and Ask AI uses them in its answers.</p>
+          <form class="ss-spot-go" data-ss-go><input class="ui-input" placeholder="NSE symbol, e.g. ITC" aria-label="Stock to research" autocapitalize="characters" autocomplete="off"><button type="submit" class="primary">Research</button></form>
+          <div class="ss-spot-acts"><button type="button" class="ghost" data-ss-ask="Using StockScans, check each of my holdings for warning signs: promoter selling or pledging, FIIs or DIIs cutting their stake, insider selling, weak latest results or a cautious concall. Mark each fine, watch or review with the reason, in a short table.">✨ Health-check my holdings</button><button type="button" class="ghost" data-ss-ask="Using StockScans, summarise the latest earnings calls of my five largest holdings: tone, guidance, and what to watch next quarter.">✨ Concall highlights of my top holdings</button></div></div>
+          <button type="button" class="ss-x" data-ss-hide="connected" aria-label="Hide">✕</button>`
+      : `<div class="ss-spot-main"><span class="ss-tag">NEW</span><h3>StockScans research, inside your app</h3><ul><li>📞 Concall summaries in seconds</li><li>👥 Shareholding, insider and bulk deals</li><li>📊 400+ ratios, peers and results dates</li><li>✨ Ask AI answers with StockScans data</li></ul>
+          <div class="ss-spot-acts"><button type="button" class="primary" data-ss-connect>Connect StockScans</button><span class="hint">A free StockScans account works. Read-only: nothing is changed in StockScans, and only company names are sent, never your holdings.</span></div></div>
+          <button type="button" class="ss-x" data-ss-hide="new" aria-label="Not now">✕</button>`;
+    el.hidden = false;
+  }
+  $("#ssSpot")?.addEventListener("click", async e => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.ssHide) { try { localStorage.setItem("ss-spot", b.dataset.ssHide); } catch { /* private mode */ } $("#ssSpot").hidden = true; return; }
+    if ("ssConnect" in b.dataset) { b.disabled = true; b.textContent = "Waiting for StockScans…"; if (await window.ssConnect()) window.toast?.("StockScans connected.", { kind: "ok" }); loadSpot(); return; }
+    if (b.dataset.ssAsk) window.askAI?.(b.dataset.ssAsk);
+  });
+  $("#ssSpot")?.addEventListener("submit", e => { if (!e.target.closest("[data-ss-go]")) return; e.preventDefault(); const sym = String(e.target.querySelector("input").value || "").trim().toUpperCase(); if (sym && typeof window.openStockSheet === "function") { window.__ssFocusSheet = sym; window.openStockSheet(sym, { back: "Home" }); } });
+  window.openHome = async () => { loadSpot(); loadSwingStrip(); loadBrief(); await loadValuation(); renderRecent(); };
   // Morning brief on Home: open in the morning (until 11:00), a one-line summary after that; ✕ folds it for the day
   let briefOpen = null;
   async function loadBrief() {

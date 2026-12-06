@@ -523,6 +523,7 @@ function setReportSub(tab){
 // Page heading for each screen: eyebrow (section), title, one-line description; also the browser tab title
 const VIEW_HEADERS={
   muhurat:["Your portfolio","Muhurat picks","Stocks bought each Diwali Muhurat session, held for 10–20 years: value and CAGR year by year, against Nifty."],
+  tracker:["Find stocks","Sector tracker","Your sector-wise lists in one place: each stock's trend, entry level (breakout or pull-back), stop and a chart. Paste a list to start."],
   quality:["Find stocks","Quality screens","The 5-rule check (ROE, ROCE, debt, P/E against its own 5-year median, profit growth) with bank and NBFC versions, and GARP: growth at a reasonable price."],
   sectors:["Find stocks","Sector performance","Every NSE sector and theme index over 1 day to 1 year, their stocks ranked, and a TradingView watchlist of the leaders."],
   screens:["Find stocks","Stock screens","NSE stocks near all-time highs on heavy volume, IPO winners and fresh breakouts, as a table or a page of charts."],
@@ -573,11 +574,11 @@ function applyHeader(v){
   document.title=v==="home"?"Equity Watchlist":`${h[1]} · Equity Watchlist`;
 }
 // screens whose script loads the first time they are opened (keeps the first page load small)
-const LAZY_VIEWS={integrations:"integrations.js",review:"review.js",longterm:"longterm.js",fundreview:"mfreview.js",buckets:"buckets.js",expenses:"expenses.js",fire:"fire.js",decide:"decide.js",us:"us.js",opportunity:"opportunity.js",swingbook:"swingbook.js",muhurat:"muhurat.js",desk:"desk.js",screens:"screens.js",sectors:"sectors.js",quality:"quality.js"};const lazyLoading={};
+const LAZY_VIEWS={integrations:"integrations.js",review:"review.js",longterm:"longterm.js",fundreview:"mfreview.js",buckets:"buckets.js",expenses:"expenses.js",fire:"fire.js",decide:"decide.js",us:"us.js",opportunity:"opportunity.js",swingbook:"swingbook.js",muhurat:"muhurat.js",desk:"desk.js",screens:"screens.js",sectors:"sectors.js",quality:"quality.js",tracker:"tracker.js"};const lazyLoading={};
 function loadViewScript(v){if(lazyLoading[v])return;lazyLoading[v]=true;if(!document.getElementById("screensCss")){const l=document.createElement("link");l.id="screensCss";l.rel="stylesheet";l.href="screens.css";document.head.appendChild(l);}const s=document.createElement("script");s.src=LAZY_VIEWS[v];s.onload=()=>{if(currentViewIs(v))window.featureOpen?.[v]?.();};s.onerror=()=>{lazyLoading[v]=false;window.toast?.("Could not load this screen: check the connection and try again.",{kind:"bad"});};document.head.appendChild(s);}
 function currentViewIs(v){const sec=document.querySelector(`[data-feature-view="${v}"]`);return !!sec&&!sec.hidden;}
 function setView(view){
-  const v=["watchlist","reports","valuation","plan","picks","growth","integrations","thesis","portfolio","alerts","invest","dividends","focus","market","funds","networth","tax","model","us","lists","swing","returns","events","accumulate","mf","indices","favs","orders","review","longterm","fundreview","buckets","expenses","fire","decide","opportunity","swingbook","muhurat","desk","screens","sectors","quality"].includes(view)?view:"home";
+  const v=["watchlist","reports","valuation","plan","picks","growth","integrations","thesis","portfolio","alerts","invest","dividends","focus","market","funds","networth","tax","model","us","lists","swing","returns","events","accumulate","mf","indices","favs","orders","review","longterm","fundreview","buckets","expenses","fire","decide","opportunity","swingbook","muhurat","desk","screens","sectors","quality","tracker"].includes(view)?view:"home";
   // screens added in v5 (features.js): one section each, marked data-feature-view
   applyHeader(v);
   document.querySelectorAll("[data-feature-view]").forEach(sec=>{sec.hidden=sec.dataset.featureView!==v});
@@ -643,7 +644,7 @@ function setView(view){
   $("#integrationsView").hidden=v!=="integrations";
   $("#thesisView").hidden=v!=="thesis";
   $("#viewThesis").classList.toggle("active",v==="thesis");
-  $("#viewIntegrations").classList.toggle("active",v==="integrations");
+  $("#ssSpot")?.classList.toggle("off",v!=="home");$("#viewIntegrations").classList.toggle("active",v==="integrations"&&!window.__ssFocus);$("#viewStockScans").classList.toggle("active",v==="integrations"&&!!window.__ssFocus);
   $("#viewGrowth").classList.toggle("active",v==="growth");
   $("#viewWatchlist").classList.toggle("active",v==="watchlist");
   $("#viewValuation").classList.toggle("active",v==="valuation");
@@ -659,6 +660,7 @@ function setView(view){
 }
 $("#viewGrowth").onclick=()=>setView("growth");
 $("#viewIntegrations").onclick=()=>setView("integrations");
+$("#viewStockScans").onclick=()=>{window.__ssFocus=true;setView("integrations");};
 $("#viewThesis").onclick=()=>setView("thesis");
 $("#viewPlan").onclick=()=>setView("plan");
 $("#viewPicks").onclick=()=>setView("picks");

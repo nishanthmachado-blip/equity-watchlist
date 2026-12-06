@@ -7,6 +7,7 @@
     <div class="side-head"><strong>Menu</strong><button id="menuPin" type="button" class="ghost menu-pin" aria-pressed="false" title="Keep the menu open">📌</button><button id="menuClose" type="button" class="modal-close" aria-label="Close menu">&times;</button></div>
     <nav class="side-nav" aria-label="View">
       <p class="side-label">Main</p>
+      <button id="viewStockScans" class="viewTab ss-nav" title="StockScans research: concall summaries, shareholding, deals, ratios, inside the app"><span class="ico" aria-hidden="true">🔬</span><span class="lbl">StockScans research <span class="new-badge">NEW</span></span></button>
       <button id="viewHome" class="viewTab active" title="Value a stock"><span class="ico" aria-hidden="true">🔎</span><span class="lbl">Value a stock</span></button>
       <button id="viewDecide" class="viewTab" data-goto="decide" title="What to do now"><span class="ico" aria-hidden="true">🚦</span><span class="lbl">What to do now</span></button>
       <button id="viewOpportunity" class="viewTab" data-goto="opportunity" title="Opportunity fund"><span class="ico" aria-hidden="true">📉</span><span class="lbl">Opportunity fund</span></button>
@@ -32,6 +33,7 @@
       <button id="viewMuhurat" class="viewTab" data-goto="muhurat" title="Diwali Muhurat picks: held for the long run, CAGR year by year"><span class="ico" aria-hidden="true">🪔</span><span class="lbl">Muhurat picks</span></button>
       <button id="viewSectors" class="viewTab" data-goto="sectors" title="Sector performance: every NSE sector index and its stocks over 1 day to 1 year; export the leaders to TradingView"><span class="ico" aria-hidden="true">🧭</span><span class="lbl">Sector performance</span></button>
       <button id="viewScreens" class="viewTab" data-goto="screens" title="Stock screens: near all-time high with heavy volume, IPO winners, new highs; with a grid of charts"><span class="ico" aria-hidden="true">🔭</span><span class="lbl">Stock screens</span></button>
+      <button id="viewTracker" class="viewTab" data-goto="tracker" title="Sector tracker: your sector-wise lists in one place, with each stock's trend, entry level, stop and a chart"><span class="ico" aria-hidden="true">📌</span><span class="lbl">Sector tracker</span></button>
       <button id="viewQuality" class="viewTab" data-goto="quality" title="Quality screens: the 5-rule check (ROE, ROCE, debt, P/E against its own history, profit growth; bank and NBFC versions) and GARP"><span class="ico" aria-hidden="true">🏅</span><span class="lbl">Quality screens</span></button>
       <button id="viewDesk" class="viewTab" data-goto="desk" title="Trade desk: market regime, risk, position size, your edge, setup backtests"><span class="ico" aria-hidden="true">🎯</span><span class="lbl">Trade desk</span></button>
       <button id="viewSwingBook" class="viewTab" data-goto="swingbook" title="Swing book: from your brokers' records"><span class="ico" aria-hidden="true">📗</span><span class="lbl">Swing book (brokers)</span></button>
@@ -60,6 +62,7 @@
     </nav>
   </aside>
   <main>
+    <div id="ssSpot" class="ss-spot" hidden aria-live="polite"></div>
     <div id="freshBar" class="fresh-bar" hidden></div>
     <div id="listBar" class="list-bar" role="group" aria-label="Watchlist"><label for="listSelect">Watchlist</label><select id="listSelect"></select><button id="listNew" type="button" class="ghost">+ New watchlist</button><button id="listManage" type="button" class="ghost">Choose stocks</button><button id="listOpen" type="button" class="ghost">⭐ Open watchlist</button><span id="listCount" class="hint"></span></div>
     <p id="backHome" class="back-home" hidden><button type="button" class="ghost" id="backHomeBtn">← Value a stock</button></p>
@@ -260,6 +263,10 @@
     <section id="scView" data-feature-view="screens" hidden>
       <section class="toolbar"><span class="hint">NSE stocks near their highs on heavy volume, recent IPOs holding above their price, fresh all-time highs. Pick a screen, or set your own filters.</span><button type="button" class="ghost" id="scReload">⟳ Refresh</button></section>
       <div id="scBody"><p class="hint">Loading…</p></div>
+    </section>
+    <section id="tkView" data-feature-view="tracker" hidden>
+      <section class="toolbar"><span class="hint">Your sector-wise lists in one place. Each stock shows its trend, whether it is near a breakout or in its pull-back zone, a chart-based entry level and stop, and opens a chart (in the app or on TradingView).</span></section>
+      <div id="tkBody"><p class="hint">Loading…</p></div>
     </section>
     <section id="qlView" data-feature-view="quality" hidden>
       <section class="toolbar"><span class="hint">Fundamentally strong stocks from the Nifty 500 and your own: the 5-rule check (with the bank and NBFC versions) and GARP, growth at a reasonable price. From Screener.in figures, checked in the background.</span></section>

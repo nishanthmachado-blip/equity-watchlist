@@ -41,7 +41,7 @@
       <p class="vs-fine">Sources: Screener (about, shareholding${d.sources.screener ? `, ${ago(new Date(d.sources.screener).toISOString())}` : ""}), NSE announcements, Google News, your Fund X-ray library. Public data, shared by all logins.</p>`;
   }
   // StockScans panel (when connected in Settings → Connect brokers): one tap per kind of research, answers kept a day
-  let ssKinds = null, ssAt = 0; const ssOut = new Map();
+  let ssKinds = null, ssAt = 0, ssOn = false; const ssOut = new Map();
   // StockScans answers come as Markdown (tables, lists, headings) or JSON: show them as tables and text
   const inl = t => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
   const isNum = c => /^[-+−]?\s*(₹\s*)?[\d,]+(\.\d+)?\s*(%|x|×|cr|l)?$/i.test(String(c).trim()) || /^[-—–]$/.test(String(c).trim());
@@ -87,13 +87,29 @@
   const ssText = r => { if (r.json && typeof r.json === "object") return jsonHtml(r.json); const t = String(r.text || "").trim(); try { if (/^[[{]/.test(t)) return jsonHtml(JSON.parse(t)); } catch { /* Markdown */ } return mdHtml(t); };
   async function ssPanel(box, symbol, name) {
     try {
-      if (!ssKinds || Date.now() - ssAt > 10 * 60e3) { ssAt = Date.now(); ssKinds = (await (await fetch("/api/stockscans/kinds", { credentials: "same-origin" })).json()).kinds || []; }
+      if (!ssKinds || Date.now() - ssAt > 10 * 60e3) { ssAt = Date.now(); const k = await (await fetch("/api/stockscans/kinds", { credentials: "same-origin" })).json(); ssKinds = k.kinds || []; ssOn = !!k.connected; }
     } catch { ssKinds = []; }
-    if (!ssKinds.length || !box.isConnected) return;
-    const sec = document.createElement("section"); sec.className = "si-sec ss-sec";
+    if (!box.isConnected) return;
+    if (!ssOn) { // not connected: a short invite at the top of the stock's details
+      let hide = false; try { hide = localStorage.getItem("ss-teaser") === "hide"; } catch { /* private mode */ }
+      if (hide) return;
+      const t = document.createElement("section"); t.className = "si-sec ss-teaser";
+      t.innerHTML = `<span class="ss-tag">NEW</span><p><b>🔬 StockScans research for ${esc(symbol)}</b>: concall summary, shareholding, insider and bulk deals, 400+ ratios, in one tap. A free StockScans account works.</p><button type="button" class="primary" data-ss-connect>Connect StockScans</button><button type="button" class="ss-x" data-ss-nothanks aria-label="Not now">✕</button>`;
+      box.prepend(t);
+      t.addEventListener("click", async e => {
+        if (e.target.closest("[data-ss-nothanks]")) { try { localStorage.setItem("ss-teaser", "hide"); } catch { /* private mode */ } t.remove(); return; }
+        const b = e.target.closest("[data-ss-connect]"); if (!b) return;
+        b.disabled = true; b.textContent = "Waiting for StockScans…";
+        if (await window.ssConnect?.()) { ssKinds = null; t.remove(); ssPanel(box, symbol, name); } else { b.disabled = false; b.textContent = "Connect StockScans"; }
+      });
+      return;
+    }
+    if (!ssKinds.length) return;
+    const sec = document.createElement("section"); sec.className = "si-sec ss-sec ss-hero";
     const prev = ssOut.get(symbol);
-    sec.innerHTML = `<h3>🔎 StockScans <span class="hint">research from your StockScans account</span></h3><div class="ss-kinds">${ssKinds.map(k => `<button type="button" class="ghost ss-k${prev?.kind === k.kind ? " on" : ""}" data-ss-kind="${esc(k.kind)}">${esc(k.label)}</button>`).join("")}</div><div class="ss-out">${prev ? `<div class="ss-text">${ssText(prev)}</div><p class="hint">From StockScans (${esc(prev.tool)})${prev.cached ? " · saved earlier today" : ""}</p>` : ""}</div>`;
-    box.appendChild(sec);
+    sec.innerHTML = `<h3>🔬 StockScans research <span class="hint">from your StockScans account · tap one</span></h3><div class="ss-kinds">${ssKinds.map(k => `<button type="button" class="ghost ss-k${prev?.kind === k.kind ? " on" : ""}" data-ss-kind="${esc(k.kind)}">${esc(k.label)}</button>`).join("")}</div><div class="ss-out">${prev ? `<div class="ss-text">${ssText(prev)}</div><p class="hint">From StockScans (${esc(prev.tool)})${prev.cached ? " · saved earlier today" : ""}</p>` : ""}</div>`;
+    box.prepend(sec); // up front: the first thing under the stock's price
+    if (window.__ssFocusSheet === symbol) { window.__ssFocusSheet = null; sec.scrollIntoView({ block: "center", behavior: "smooth" }); sec.classList.add("ss-flash"); }
     sec.addEventListener("click", async e => {
       const b = e.target.closest("[data-ss-kind]"); if (!b) return;
       sec.querySelectorAll(".ss-k").forEach(x => x.classList.toggle("on", x === b));

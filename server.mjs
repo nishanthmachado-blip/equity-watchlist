@@ -90,6 +90,7 @@ import { buildSplit, sanitizeInvestPlan, DEFAULT_INVEST_PLAN, investKey } from "
 import { exportRows, toCsvAll, toSheets, parseImport, spendKey } from "./expensesio.mjs";
 import { expenseInsights } from "./expinsights.mjs";
 import { dividendMonths } from "./divmonths.mjs";
+import { parseTrackerText, resolveName as trackerResolve, entryLevels, groupSummary as trackerSummary } from "./sectortracker.mjs";
 import { createStockScans, KINDS as SS_KINDS } from "./stockscans.mjs";
 import { fiveRules, garp as garpCheck, kindOf as qualityKind, qualityView, sanitizeSettings as qualitySettingsClean, DEFAULTS as QUALITY_DEFAULTS } from "./quality.mjs";
 import { defaultRate as growthRate, matchContributions, projectLines } from "./bucketgrowth.mjs";
@@ -1958,6 +1959,10 @@ async function chartBars(symbol, exchange, tf) {
       try { const r = await inTime(fetchChart(symbol, { exchange, range: tf === "5Y" ? "10y" : "2y" }), 2500, "Yahoo"); bars = ohlc(r.bars); source = "Yahoo"; }
       catch (e) { notes.push(`Yahoo: ${String(e.message).slice(0, 80)}`); }
     }
+    if ((!bars || !bars.length) && tf !== "5Y") { // the Sector tracker's saved daily history (2 years, Yahoo + NSE closes)
+      const tb = (await readJson(trackerBarsFile(symbol, exchange), null))?.bars || [];
+      if (tb.length >= 20) { const b = tb.filter(x => x.t >= cut); if (b.length >= 20) { bars = ohlc(b); source = "Saved daily prices (Sector tracker)"; } }
+    }
   }
   if ((!bars || !bars.length) && !daily && !chartCooldown()) { // intraday without Angel One candles: Yahoo's 5-minute / 15-minute / hourly bars
     try { const r = await inTime(fetchChart(symbol, { exchange, range: spec.yahooRange, interval: spec.yahooInterval }), 3000, "Yahoo"), cut = Date.parse(`${from}T00:00:00Z`) / 1000; bars = ohlc(r.bars.filter(b => b.t >= cut)); source = `Yahoo (${spec.yahooInterval} bars, about 15 minutes late)`; }
@@ -1992,6 +1997,11 @@ async function chartLevels(symbol) {
     if (r?.fairValue?.base) out.push({ price: r.fairValue.base, label: "Fair value (base)", kind: "fair" });
     const rules = (await readJson(rulesFile(), { rules: [] })).rules || [];
     for (const x of rules) if (x.active && x.symbol === symbol && (x.type === "above" || x.type === "below")) out.push({ price: x.value, label: `🔔 ${x.type === "above" ? "Above" : "Below"} ₹${x.value.toLocaleString("en-IN")}`, type: x.type, kind: "alert", id: x.id });
+    // Sector tracker: the entry levels the tracker shows for this stock
+    if ((await trackerSymbols()).has(symbol)) {
+      const lv = await trackerLevelsFor(symbol, "NSE");
+      if (lv) { out.push({ price: lv.trigger, label: `Breakout ₹${lv.trigger}`, kind: "target" }); if (lv.zone) out.push({ price: lv.zone[0], label: "Pull-back zone", kind: "zone" }, { price: lv.zone[1], label: "Pull-back zone", kind: "zone" }); out.push({ price: lv.stop, label: `Tracker stop ₹${lv.stop}`, kind: "stop" }); }
+    }
   } catch { /* levels are optional */ }
   return out.filter(l => Number.isFinite(l.price) && l.price > 0);
 }
@@ -2426,6 +2436,65 @@ async function trackedStocks() {
   for (const a of Object.values(hold.accounts || {})) for (const h of a.holdings || []) if (h.lastPrice > 0 && !prices.has(String(h.symbol).toUpperCase())) prices.set(String(h.symbol).toUpperCase(), h.lastPrice);
   return { where, qty, names, prices };
 }
+// ---- Sector tracker (sectortracker.mjs): your sector-wise lists, matched to symbols, with trend and entry levels per stock ----
+// Per login: tracker.json { groups: [{ id, title, items: [{ id, input, symbol, exchange, name, status, candidates }] }] }.
+// Daily history: the saved NSE closes when there is a year of them, else Yahoo's 2 years, kept in DATA_DIR/tracker-bars
+// (public data) and fetched in the background one stock at a time; a page never waits for it.
+const trackerFile = () => userFile("tracker.json");
+const trackerBarsDir = path.join(DATA_DIR, "tracker-bars"), trackerBarsFile = (sym, ex) => path.join(trackerBarsDir, `${ex}_${sym.replace(/[^A-Z0-9&-]/gi, "_")}.json`);
+const trackerQueue = new Set(); let trackerFilling = null;
+const tid = () => Math.random().toString(36).slice(2, 10);
+async function trackerSymbols(ex = null) { const t = await readJson(trackerFile(), { groups: [] }); return new Set(t.groups.flatMap(g => g.items).filter(i => i.symbol && (!ex || i.exchange === ex)).map(i => i.symbol)); }
+function fillTrackerBars() {
+  if (trackerFilling) return trackerFilling;
+  trackerFilling = (async () => {
+    while (trackerQueue.size) {
+      if (chartCooldown()) break;
+      const key = trackerQueue.values().next().value; trackerQueue.delete(key);
+      const [ex, sym] = key.split(":");
+      try { const r = await fetchChart(sym, { exchange: ex, range: "2y" }); if (r?.bars?.length) await writeJson(trackerBarsFile(sym, ex), { at: Date.now(), bars: r.bars.map(b => ({ t: b.t, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v })) }); else await writeJson(trackerBarsFile(sym, ex), { at: Date.now(), bars: [], error: "no history" }); }
+      catch (e) { await writeJson(trackerBarsFile(sym, ex), { at: Date.now(), bars: [], error: String(e.message).slice(0, 120) }).catch(() => {}); }
+      await new Promise(r => setTimeout(r, Number(process.env.TRACKER_SPACING_MS ?? 1500)));
+    }
+  })().finally(() => { trackerFilling = null; });
+  return trackerFilling;
+}
+// daily bars for one stock from what is saved (never waits on an outside site); queues a background fetch when short
+async function trackerBars(sym, ex) {
+  const own = ex === "NSE" ? splitAdjust(await eodBars(sym).catch(() => [])) : [];
+  const cached = await readJson(trackerBarsFile(sym, ex), null);
+  if (own.length >= 220) return { bars: own, source: "NSE closes" };
+  const stale = !cached || Date.now() - (cached.at || 0) > (cached.bars?.length ? 20 * 3600e3 : 6 * 3600e3);
+  if (stale && process.env.TRACKER_FETCH !== "0") { trackerQueue.add(`${ex}:${sym}`); fillTrackerBars(); }
+  let bars = cached?.bars || [];
+  if (own.length && bars.length) { const lastT = bars.at(-1).t; bars = [...bars, ...own.filter(b => b.t > lastT + 3600)]; } else if (!bars.length) bars = own;
+  return { bars, source: cached?.bars?.length ? "Yahoo + NSE closes" : own.length ? "NSE closes" : null, pending: stale };
+}
+async function trackerLevelsFor(sym, ex) { const { bars } = await trackerBars(sym, ex), live = livePriceCache.get(`${ex}:${sym}`); return entryLevels(bars, live && live.at > (bars.at(-1)?.t || 0) * 1000 ? live.price : null); }
+async function trackerView() {
+  const t = await readJson(trackerFile(), { groups: [] }); let pending = 0;
+  const groups = [];
+  for (const g of t.groups) {
+    const rows = [];
+    for (const it of g.items) {
+      let levels = null, source = null, day = null;
+      if (it.symbol) {
+        const b = await trackerBars(it.symbol, it.exchange); if (b.pending && b.bars.length < 25) pending++;
+        const live = livePriceCache.get(`${it.exchange}:${it.symbol}`), fresh = live && live.at > (b.bars.at(-1)?.t || 0) * 1000;
+        levels = entryLevels(b.bars, fresh ? live.price : null); source = b.source;
+        if (live?.prevClose > 0 && live.price > 0) day = Math.round((live.price / live.prevClose - 1) * 1000) / 10; else if (b.bars.length >= 2) day = Math.round((b.bars.at(-1).c / b.bars.at(-2).c - 1) * 1000) / 10;
+      }
+      rows.push({ ...it, levels, source, day });
+    }
+    groups.push({ id: g.id, title: g.title, rows, summary: trackerSummary(rows) });
+  }
+  return { groups, pending, updatedAt: t.updatedAt || null, stocks: groups.reduce((a, g) => a + g.rows.length, 0) };
+}
+async function trackerResolveAll(names) {
+  const master = (await scripMaster()).list || [];
+  return names.map(n => { const r = trackerResolve(master, n); return { id: tid(), input: n, symbol: r.symbol, exchange: r.exchange || "NSE", name: r.name || n, status: r.status, candidates: r.candidates || [] }; });
+}
+
 // ---- Quality screens (quality.mjs): the 5-rule check and GARP over the Nifty 500 and your own stocks ----
 // Shared public data (company figures from Screener.in) in DATA_DIR; which stocks a user follows never leaves their own view:
 // the page shows the Nifty 500 plus that login's watchlist / holdings only. Built in the background, one stock every few
@@ -2973,6 +3042,7 @@ async function eodUniverse() {
     for (const x of stocks) if (symOf(x) && (x.exchange || "NSE") === "NSE") set.add(symOf(x));
     for (const x of [...(st.positions || []), ...(st.watch || [])]) if ((x.exchange || "NSE") === "NSE") set.add(x.symbol);
     for (const a of Object.values(hold.accounts || {})) for (const h of a.holdings || []) if (h.symbol) set.add(String(h.symbol).toUpperCase());
+    for (const x of await trackerSymbols("NSE")) set.add(x); // Sector tracker: closing prices kept for its charts
     { const m = await readJson(muhuratFile(), { picks: [] }); for (const p of [...(m.picks || []), ...(m.watch || [])]) if (p.symbol) set.add(String(p.symbol).toUpperCase()); } // Diwali Muhurat picks and watchlist: closing prices kept
   });
   for (const x of SEED_STOCKS) set.add(x.symbol);
@@ -4471,6 +4541,7 @@ async function activeSymbols() {
   for (const x of fav.symbols || []) set.add(String(x).toUpperCase());
   { const m = await readJson(muhuratFile(), { picks: [] }); for (const p of [...(m.picks || []), ...(m.watch || [])]) if (p.symbol) set.add(String(p.symbol).toUpperCase()); } // Diwali Muhurat picks and watchlist
   for (const t of themes?.themes || []) for (const x of t.symbols || []) { const sym = typeof x === "string" ? x : x?.symbol; if (sym) set.add(String(sym).toUpperCase()); } // Long-term theme stocks
+  for (const x of await trackerSymbols()) set.add(x); // Sector tracker
   return set;
 }
 async function refreshWatchlist(stocks, withNews = true, { only = null } = {}) { const act = only ? stocks.filter(s => only.has(symOf(s))) : stocks; console.log(`[refresh] Starting ${act.length}-stock refresh${withNews ? " with news" : ""}${only ? ` (${stocks.length - act.length} fund-only stocks left as they are)` : ""} (sources: ${PRICE_SOURCES.join(" → ")}).`); const kitePrices = await fetchKitePrices(act); kitePrices.angel = await batchAngel(act.map(s => ({ symbol: symOf(s), exchange: s.exchange || "NSE", last: s.price }))); const refreshed = await mapLimit(stocks, 3, stock => (only && !only.has(symOf(stock)) ? stock : refreshOne(stock, withNews, kitePrices))); await persistWatchlist(refreshed, stocks); if (refreshed.some(s => s.feedStatus === "Price refreshed")) { lastPriceRefreshAt = new Date().toISOString(); await writeJson(userFile("meta.json"), { ...(await readJson(userFile("meta.json"), {})), lastPriceRefresh: lastPriceRefreshAt }); } const bySrc = {}; for (const r of refreshed) if (r.feedStatus === "Price refreshed") bySrc[r.priceSource] = (bySrc[r.priceSource] || 0) + 1; console.log(`[refresh] Finished: ${refreshed.filter(s => s.feedStatus === "Price refreshed").length}/${stocks.length} prices refreshed ${JSON.stringify(bySrc)}; ${refreshed.filter(s => String(s.feedStatus).startsWith("Refresh failed")).length} failed.`); return refreshed; }
@@ -4584,6 +4655,44 @@ async function appHandler(req, res, url) {
     const myPending = stocks => stocks.filter(x => livePending.has(`${x.exchange || "NSE"}:${symOf(x)}`)).length;
     // Results, dividends, bonuses for everything you track, next 30 days (and the last few)
     if (url.pathname === "/api/events/upcoming" && req.method === "GET") return reply(res, 200, await upcomingEvents());
+    if (url.pathname === "/api/tracker" && req.method === "GET") return reply(res, 200, await trackerView());
+    if (url.pathname === "/api/tracker/tradingview" && req.method === "GET") { // a TradingView watchlist file, one ### section per sector
+      const t = await readJson(trackerFile(), { groups: [] });
+      const seen = new Set(), body = t.groups.flatMap(g => { const syms = g.items.filter(i => i.symbol).map(i => `${i.exchange === "BSE" ? "BSE" : "NSE"}:${i.symbol.replace(/[&-]/g, "_")}`).filter(x => !seen.has(x) && seen.add(x)); return syms.length ? [`###${g.title.replace(/[,#\r\n]+/g, " ").trim().slice(0, 60)}`, ...syms] : []; }).join(",");
+      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Content-Disposition": 'attachment; filename="sector-tracker-tradingview.txt"', "Cache-Control": "no-store" }); return res.end(body);
+    }
+    if (url.pathname.startsWith("/api/tracker/") && req.method === "POST") {
+      const op = url.pathname.slice("/api/tracker/".length), b = await readBody(req);
+      let err = null;
+      await withUserLock(async () => {
+        const t = await readJson(trackerFile(), { groups: [] }), g = t.groups.find(x => x.id === b.groupId);
+        if (op === "import") {
+          const parsed = parseTrackerText(b.text); if (!parsed.length) { err = "Nothing to add: put each sector on its own line (e.g. \"1. Optical Fiber\") and its stocks under it (\"* HFCL\")."; return; }
+          if (b.mode === "replace") t.groups = [];
+          for (const p of parsed) {
+            let grp = t.groups.find(x => x.title.toLowerCase() === p.title.toLowerCase()); if (!grp) { grp = { id: tid(), title: p.title, items: [] }; t.groups.push(grp); }
+            const have = new Set(grp.items.map(i => i.input.toLowerCase())); grp.items.push(...await trackerResolveAll(p.names.filter(n => !have.has(n.toLowerCase()))));
+          }
+        } else if (op === "item" && g) {
+          const it = g.items.find(x => x.id === b.itemId);
+          if (b.remove && it) g.items = g.items.filter(x => x !== it);
+          else if (b.unlisted && it) Object.assign(it, { status: "unlisted", symbol: null });
+          else if (it && b.symbol && /^[A-Z0-9&-]{1,20}$/.test(String(b.symbol).toUpperCase())) Object.assign(it, { symbol: String(b.symbol).toUpperCase(), exchange: b.exchange === "BSE" ? "BSE" : "NSE", name: String(b.name || it.name).slice(0, 80), status: "ok", candidates: [] });
+          else if (b.add) g.items.push(...await trackerResolveAll(String(b.add).split(/\s*[,;\n]\s*/).map(x => x.trim()).filter(Boolean).slice(0, 30)));
+          else if (b.retry && it) Object.assign(it, (await trackerResolveAll([it.input]))[0], { id: it.id });
+          else { err = "Which stock?"; return; }
+        } else if (op === "group") {
+          if (b.add) t.groups.push({ id: tid(), title: String(b.add).trim().slice(0, 60) || "New sector", items: [] });
+          else if (g && b.remove) t.groups = t.groups.filter(x => x !== g);
+          else if (g && b.title) g.title = String(b.title).trim().slice(0, 60);
+          else if (g && (b.move === -1 || b.move === 1)) { const i = t.groups.indexOf(g), j = i + b.move; if (j >= 0 && j < t.groups.length) [t.groups[i], t.groups[j]] = [t.groups[j], t.groups[i]]; }
+          else { err = "Which sector?"; return; }
+        } else { err = "Unknown action."; return; }
+        t.groups = t.groups.slice(0, 40); t.updatedAt = new Date().toISOString(); await writeJson(trackerFile(), t);
+      });
+      if (err) return reply(res, 400, { message: err });
+      return reply(res, 200, await trackerView());
+    }
     if (url.pathname === "/api/quality" && req.method === "GET") {
       const p = k => url.searchParams.get(k), pickOf = (v, list, d) => (list.includes(v) ? v : d);
       return reply(res, 200, await qualityPage({ mode: pickOf(p("mode"), ["rules", "garp"], "rules"), size: pickOf(p("size"), ["all", "large", "mid", "small", "mine"], "all"), show: pickOf(p("show"), ["pass", "near", "all"], "pass"), kind: pickOf(p("kind"), ["all", "general", "bank", "nbfc"], "all") }));

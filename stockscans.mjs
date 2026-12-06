@@ -51,19 +51,22 @@ export function fieldRole(k) {
   if (/^(compan(y|ies)|company_?names?|names?|query|q|search|stocks?|term|keyword|text)$/i.test(k)) return "name";
   return null;
 }
-const isArr = p => (Array.isArray(p?.type) ? p.type.includes("array") : p?.type === "array") || !!p?.items;
+// a list field, also when wrapped as "a list or nothing" (anyOf / oneOf, as Python (pydantic) servers write optional fields)
+const variants = p => [p, ...(p?.anyOf || []), ...(p?.oneOf || []), ...(p?.allOf || [])].filter(Boolean);
+const isArr = p => variants(p).some(v => (Array.isArray(v.type) ? v.type.includes("array") : v.type === "array") || !!v.items);
+const typeOf = p => { for (const v of variants(p)) { const t = Array.isArray(v.type) ? v.type.find(x => x !== "null") : v.type; if (t && t !== "null") return t; } return undefined; };
 export const companyFields = schema => Object.keys(schema?.properties || {}).filter(k => fieldRole(k));
 // Fill a tool's arguments for one company from its JSON schema; list fields get a one-item list. key = the company's own
 // key / id from a search tool (falls back to the NSE symbol).
 export function argsFor(schema, { symbol, company, key = null } = {}) {
   const props = schema?.properties || {}, req = new Set(schema?.required || []), out = {};
   for (const [k, p] of Object.entries(props)) {
-    const role = fieldRole(k), type = Array.isArray(p?.type) ? p.type.find(t => t !== "null") : p?.type;
+    const role = fieldRole(k), type = typeOf(p);
     let v;
     if (role === "symbol") v = symbol;
     else if (role === "key") v = key ?? symbol;
     else if (role === "name") v = company || symbol;
-    if (v !== undefined) { if ((type === "number" || type === "integer") && Number.isFinite(Number(v))) v = Number(v); out[k] = isArr(p) ? [v] : v; continue; }
+    if (v !== undefined) { const it = isArr(p) ? typeOf(variants(p).find(x => x.items)?.items) : type; if ((it === "number" || it === "integer") && Number.isFinite(Number(v))) v = Number(v); out[k] = isArr(p) ? [v] : v; continue; }
     if (/exchange/i.test(k) && (!p.enum || p.enum.includes("NSE"))) out[k] = "NSE";
     else if (req.has(k) && Array.isArray(p?.enum) && p.enum.length) out[k] = p.enum[0];
     else if (req.has(k) && p?.default !== undefined) out[k] = p.default;
@@ -148,8 +151,10 @@ export function createStockScans({ file, url: urlIn,  fetchImpl = fetch, now = (
       const args = argsFor(t.inputSchema, { symbol, company, key });
       let r;
       try { r = await call(t.name, args); }
-      catch (e) { // the server says a field is missing that its schema didn't describe: fill it with the company and try once more
-        const miss = String(e.message).match(/\b([A-Za-z_][\w]*)\s+Field required/)?.[1] || String(e.message).match(/(?:missing|required)[^A-Za-z]+(?:field|argument|parameter)?\s*["'`]?([A-Za-z_]\w*)/i)?.[1];
+      catch (e) { // the server says a field should be a list, or is missing: fix that one field and try once more
+        const m = String(e.message), wantList = m.match(/\b([A-Za-z_]\w*)\s+Input should be a valid (?:list|array)/)?.[1];
+        if (wantList && wantList in args && !Array.isArray(args[wantList])) { r = await call(t.name, { ...args, [wantList]: [args[wantList]] }); return { kind, label: KINDS[kind].label, tool: t.name, text: r.text, json: r.json, cached: !!r.cached }; }
+        const miss = m.match(/\b([A-Za-z_][\w]*)\s+Field required/)?.[1] || m.match(/(?:missing|required)[^A-Za-z]+(?:field|argument|parameter)?\s*["'`]?([A-Za-z_]\w*)/i)?.[1];
         if (!miss || miss in args || /Arguments$/.test(miss)) throw e;
         const k2 = fieldRole(miss) === "symbol" ? symbol : await companyKey(list, symbol, company) ?? symbol;
         r = await call(t.name, { ...args, [miss]: /s$/.test(miss) ? [k2] : k2 });

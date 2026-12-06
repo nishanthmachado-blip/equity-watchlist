@@ -523,3 +523,16 @@ body.modal-open { overflow: hidden; }
 .val-detail ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .val-actions { margin-top: 14px; display: flex; gap: 10px; align-items: center; }
 .pf-refresh{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:8px 0 2px}
+/* StockScans spotlight (Home), NEW badges, focus flash */
+.new-badge{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:99px;font-size:9.5px;font-weight:800;letter-spacing:.06em;background:#f59e0b;color:#1f1300;vertical-align:2px}
+.ss-tag{display:inline-block;padding:2px 9px;border-radius:99px;font-size:11px;font-weight:800;letter-spacing:.05em;background:#f59e0b;color:#1f1300}
+.ss-spot{position:relative;margin:0 0 16px;padding:18px 20px;border-radius:18px;border:1.5px solid transparent;background:linear-gradient(var(--card-bg,#fff),var(--card-bg,#fff)) padding-box,linear-gradient(120deg,#6366f1,#14b8a6 55%,#f59e0b) border-box;box-shadow:0 8px 26px rgba(79,70,229,.12)}
+.ss-spot-main{padding-right:30px}.ss-spot h3{margin:8px 0 4px;font-size:19px}.ss-spot p{margin:0 0 10px;font-size:14px;line-height:1.5;max-width:860px}
+.ss-spot ul{list-style:none;margin:8px 0 12px;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:6px 14px;font-size:14px}
+.ss-spot-acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}.ss-spot-acts .hint{flex:1 1 280px;font-size:12.5px}
+.ss-spot-go{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 10px}.ss-spot-go input{flex:0 1 240px;min-width:0;text-transform:uppercase}.ss-spot-go input::placeholder{text-transform:none}
+.ss-x{position:absolute;top:10px;right:10px;width:32px;height:32px;border-radius:99px;border:0;background:transparent;color:inherit;opacity:.55;cursor:pointer;font-size:15px}.ss-x:hover{opacity:1;background:var(--mute-bg,#eef2f7)}
+.ss-nav .lbl{white-space:nowrap}
+@keyframes ssFlash{0%{box-shadow:0 0 0 0 rgba(245,158,11,.75)}100%{box-shadow:0 0 0 14px rgba(245,158,11,0)}}.ss-flash{animation:ssFlash 1.2s ease-out 2}
+@media (max-width:640px){.ss-spot{padding:14px 14px}.ss-spot h3{font-size:17px}}
+.ss-spot.off{display:none!important}.ss-nav .ico{position:relative}.ss-nav .ico::after{content:"";position:absolute;top:-2px;right:-4px;width:8px;height:8px;border-radius:99px;background:#f59e0b;box-shadow:0 0 0 2px var(--side-bg,#1e2a5a)}

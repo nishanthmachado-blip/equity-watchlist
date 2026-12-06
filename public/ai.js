@@ -66,6 +66,8 @@
       ["🔎 Best swing setup this week", "From today's swing ideas and my watchlists, pick the best 3 swing trades for the next 2–4 weeks with entry, stop, target and position size for my swing cash. Avoid stocks with results inside the holding period unless that is the play."],
       ["🧭 Portfolio check-up", "Review my long-term holdings and overall mix: concentration, overvalued holdings to trim, undervalued ones to add, sector overlap with my mutual funds, and anything that needs attention. Keep it to the top 5 points."],
       ["💰 Where to put ₹1 L?", "I have ₹1,00,000 to invest now. Given what I hold and current valuations, where should it go (stocks, ETF or fund) and why? Give a concrete split."]];
+    if (window.__ssConnected) out.unshift(["🔬 Holdings health check (StockScans)", "Using StockScans, check each of my holdings for warning signs: promoter selling or pledging, FIIs or DIIs cutting their stake, insider selling, weak latest results or a cautious concall. Mark each fine, watch or review with the reason, in a short table."],
+      ["📞 Concall highlights (StockScans)", "Using StockScans, summarise the latest earnings calls of my five largest holdings: tone, guidance, and what to watch next quarter."]);
     const div = (sw?.positions || []).find(p => (p.events?.items || []).some(e => /dividend/i.test(e.text || "") && !/went ex-dividend/i.test(e.text || "")) && p.pnl > 0);
     if (div) out.splice(1, 0, [`⚖ ${div.symbol}: book or wait for dividend?`, `Should I book my ${div.symbol} swing profit now or hold until the dividend? Use the hold-or-sell numbers and the risk of the market falling.`]);
     return out;
@@ -81,7 +83,7 @@
     const body = panel.querySelector("[data-body]");
     if (!status?.configured) return renderSettings();
     body.innerHTML = messages.length ? messages.map(m => `<div class="ai-msg ${m.role}">${m.role === "user" ? `<p>${esc(m.text)}</p>` : md(m.text) || '<p class="hint">…</p>'}${m.meta ? `<div class="ai-meta">${esc(m.meta)}</div>` : ""}</div>`).join("") + (busy ? `<div class="ai-status" data-status>…</div>` : "")
-      : `<div class="ai-empty"><h3>Your co-pilot for buys and swing trades</h3><p>The AI sees your holdings, swing positions, dip list, US stocks, funds and upcoming results / dividends, and can look up any stock's valuation and chart in this app. Ask anything, or start with one of these:</p></div>`;
+      : `<div class="ai-empty"><h3>Your co-pilot for buys and swing trades</h3><p>The AI sees your holdings, swing positions, dip list, US stocks, funds and upcoming results / dividends, and can look up any stock's valuation and chart in this app${window.__ssConnected ? ", plus StockScans research (concalls, shareholding, deals, ratios)" : ""}. Ask anything, or start with one of these:</p></div>`;
     renderQuick(); renderFine(); body.scrollTop = body.scrollHeight;
   }
   function renderSettings(pick = null) {
@@ -167,6 +169,7 @@
     try { status = await api("/api/ai/status"); renderFine(); } catch { /* ignore */ }
   }
   window.askAI = (q, focus) => open(q, focus);
+  window.aiRefreshQuick = () => { if (panel && !messages.length) renderQuick(); };
   document.addEventListener("DOMContentLoaded", () => {
     if (!document.querySelector("main, #homeView")) return;
     ensurePanel();

@@ -35,6 +35,10 @@ test("StockScans tools: read-only filter, picking a tool per panel button, argum
   assert.deepEqual(argsFor(TOOLS[0].inputSchema, { symbol: "ITC", company: "ITC Ltd" }), { query: "ITC Ltd" });
   assert.deepEqual(argsFor(TOOLS[1].inputSchema, { symbol: "ITC", key: "c-77" }), { companyKeys: ["c-77"] }, "a list field gets a one-item list");
   assert.deepEqual(argsFor({ properties: { company_id: { type: "integer" } } }, { symbol: "ITC", key: "77" }), { company_id: 77 });
+  // StockScans' optional list: anyOf [array, null] (pydantic) → still a one-item list
+  const cal = { name: "getResultsCalendar", description: "Results calendar", inputSchema: { type: "object", properties: { companyKeys: { anyOf: [{ type: "array", items: { type: "string" } }, { type: "null" }], default: null }, limit: { anyOf: [{ type: "integer" }, { type: "null" }] } } } };
+  assert.deepEqual(argsFor(cal.inputSchema, { symbol: "ONGC", company: "Oil & Natural Gas" }), { companyKeys: ["ONGC"] });
+  assert.equal(pickTool([cal], "events").name, "getResultsCalendar", "with a company filter it is about this stock");
   assert.equal(findId({ results: [{ company_id: "c-1", symbol: "ITCHOTELS" }, { company_id: "c-77", symbol: "ITC" }] }, "ITC"), "c-77");
   assert.equal(findId({ data: { matches: [{ companyKey: "itc-hotels", nse: "ITCHOTELS" }, { companyKey: "itc", nse: "NSE:ITC" }] } }, "ITC"), "itc", "nested replies too");
   assert.ok(Object.keys(KINDS).length >= 6);

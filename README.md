@@ -1,5 +1,24 @@
 # Equity Watchlist MVP
 
+## v5.89.0: Sector tracker
+
+- **New menu entry 📌 Sector tracker** (Find stocks): keep your sector-wise lists in one place. **＋ Paste a list** takes a list the way you wrote it (a sector on its own line such as "1. Optical Fiber", "Pharma:" or "## Auto", its stocks under it, one per line or comma-separated). Company names are matched to NSE/BSE symbols for you; a name that can't be matched shows likely matches, a box to type the symbol, or "Not listed" (for unlisted or upcoming IPOs such as NSE, ESDS or Milky Mist).
+- **Each stock:** price and today's move, trend (above a rising 50-day that is above the 200-day = uptrend), where it stands (🚀 broke out, 🎯 near breakout, 🪃 in pull-back zone, ⏳ building a base, 🔥 extended, 🔻 downtrend), the entry levels (**Breakout above** = 55-day high + 0.5%; **Dips** = between the 20- and 50-day averages), a **stop** (under the 20-day low or 50-day average, less half the daily range) with the % risk, distance from the 52-week high and the 3-month return. Chart levels only: for timing, not a buy call.
+- **Charts:** 📈 opens the in-app TradingView chart with the breakout, pull-back zone and stop drawn on it; **TV** opens the stock on tradingview.com. **⬇ TradingView watchlist** downloads a file TradingView imports as one watchlist with a section per sector.
+- **Per sector:** stocks in uptrend, near breakout and in pull-back, average 1-month and 3-month return; rename, reorder, fold, add or remove stocks. Filters: Near breakout, Pull-back, Uptrend.
+- Daily history comes from saved NSE closes, else Yahoo (two years, fetched in the background a stock at a time, saved and shared); the page never waits for it and fills in by itself. Tracked stocks join the daily closing-price history and live prices.
+
+## v5.88.0: StockScans, up front
+
+- **Home spotlight** (top of the page, above everything): what StockScans adds and a **Connect StockScans** button. Once connected it becomes "Research any stock with StockScans": a symbol box that opens the stock straight at its StockScans panel, plus one-tap Ask AI prompts (health-check my holdings, concall highlights of my top holdings). ✕ hides it; it comes back once when you connect.
+- **Menu:** a new **🔬 StockScans research** entry at the top with a NEW badge (an amber dot when the menu is collapsed); it opens the StockScans card and highlights it.
+- **Stock pages:** the StockScans panel now sits first in the company details with a highlighted frame. Not connected yet: a one-line invite with Connect, right there.
+- **Ask AI:** with StockScans connected, the first suggestions are "Holdings health check" and "Concall highlights", and Ask AI says it can use StockScans.
+
+## v5.87.2: StockScans "should be a valid list" fix
+
+- StockScans tools that take an optional list of companies (`companyKeys`, written as "a list or nothing") now get a list (`["ONGC"]`), not a single value. This was the "Input should be a valid list" error on Results & events. If StockScans still says a field should be a list, the app wraps it and tries once more.
+
 ## v5.87.1: StockScans panel and Quality screens fixes
 
 - **StockScans panel:** answers are shown as proper tables, lists and headings (StockScans replies in Markdown or JSON), with numbers right-aligned and written the Indian way and readable dates. Tools that take StockScans' own company keys (`companyKeys`, e.g. Concall summary) now get them: the app looks the company up with StockScans' search tool once and remembers the key; a field StockScans says is missing is filled and the call tried once more. Market-wide lists (the results calendar of every company) are no longer used for a single stock's button. Errors read as a sentence, with the detail in small print.

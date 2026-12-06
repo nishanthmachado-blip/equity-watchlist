@@ -315,12 +315,13 @@
   async function renderStockScans(note = "") {
     const box = $("#ssCard"); if (!box) return;
     let st; try { st = await api("/api/stockscans/status"); } catch (e) { box.innerHTML = `<h3>🔎 StockScans research</h3><p class="hint">${esc(e.message)}</p>`; return; }
-    box.innerHTML = `<h3>🔎 StockScans research <span class="chip ${st.connected ? "v-under" : "v-none"}">${st.connected ? "Connected" : "Not connected"}</span></h3>
+    box.innerHTML = `<span class="ss-tag">NEW</span><h3>🔬 StockScans research <span class="chip ${st.connected ? "v-under" : "v-none"}">${st.connected ? "Connected" : "Not connected"}</span></h3>
       <p class="hint">Connect your StockScans account (stockscans.in, a free account works; daily limits depend on your plan). Ask AI can then read StockScans research on Indian companies (financials, 400+ ratios, peers, shareholding, insider and bulk deals, concall summaries, StockScans AI reports, results calendars, technicals), and each stock page gets a StockScans panel. Read-only: the app never saves or changes anything in StockScans, and sends it only company names and symbols, never your holdings.</p>
       <div class="toolbar"><button type="button" class="${st.connected ? "ghost" : "primary"}" id="ssConnect">${st.connected ? "Reconnect" : "Connect StockScans"}</button>${st.connected ? '<button type="button" class="ghost" id="ssTest">Test connection</button><button type="button" class="ghost" id="ssOff">Disconnect</button>' : ""}
         ${st.connected ? `<label class="hint ss-ai"><input type="checkbox" id="ssAi"${st.ai ? " checked" : ""}> Let Ask AI use StockScans</label>` : ""}</div>
       ${st.connected && st.lastOk ? `<p class="hint">Last answered ${esc(new Date(st.lastOk).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }))} · ${st.tools.length} tools</p>` : ""}
       <p class="hint" id="ssNote">${esc(note)}</p><div id="ssTools"></div>`;
+    if (window.__ssFocus) { window.__ssFocus = false; box.scrollIntoView({ block: "start", behavior: "smooth" }); box.classList.add("ss-flash"); setTimeout(() => box.classList.remove("ss-flash"), 2400); }
     $("#ssConnect").onclick = async () => {
       const b = $("#ssConnect"); b.disabled = true; $("#ssNote").textContent = "Opening StockScans…";
       const win = window.open("", "_blank"); // open now (a click) so the browser doesn't block it
